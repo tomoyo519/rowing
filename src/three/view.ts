@@ -25,8 +25,15 @@ import {
 import type { Session } from '../game/state'
 import { SHARK_BITE_REACH } from '../game/modes'
 
-/** 상대 보트·상어는 내 보트에서 이 거리(m) 안에 있을 때만 그린다 */
-const ACTOR_VISIBLE_M = 90
+/**
+ * 상대 보트를 그리는 범위 (m). 앞은 안개 끝(맑은 날 380m) 가까이까지 — 뒤처져도 "그림자"가 사라지지 않고 점으로라도 보인다.
+ * 뒤는 뒤 보기 창에 들어오는 만큼. 카메라가 두 보트를 가운데 잡는 범위(FRAME_M)는 예전처럼 가까울 때만이다.
+ */
+const ACTOR_AHEAD_M = 320
+const ACTOR_BEHIND_M = 160
+const FRAME_M = 90
+/** 뒤 보기 창은 상대가 이만큼(m) 넘게 뒤에 있을 때 켜진다 — 바로 옆은 본 화면에 보인다 */
+const MIRROR_FROM_M = 3
 /**
  * 상어 시점(상어 모드) 카메라가 보는 레이어. 반사 레이어(1)와 겹치지 않게 2.
  * 추격 카메라는 앞만 보므로 뒤에서 오는 상어는 물릴 때까지 안 보인다 — 가로 화면에서는 왼쪽 절반,
@@ -137,6 +144,14 @@ export class View {
   private sharkRect: ViewportRect | null = null
   private sharkFrame: HTMLElement | null = null
   /**
+   * 뒤 보기 (클래식·추월 모드). 추격 카메라는 앞만 보므로 내가 앞서는 순간 페이스 보트·내 최고·지나간 라이벌이 화면에서 사라진다.
+   * 그중 가장 가까운 것이 뒤에 있을 때만 뱃머리 위에서 뒤를 보는 작은 창을 그린다 (상어 모드는 상어 시점이 대신한다).
+   */
+  private mirrorCamera: THREE.PerspectiveCamera | null = null
+  private mirrorFrame: HTMLElement | null = null
+  private mirrorRect: ViewportRect | null = null
+  private mirrorOn = false
+  /**
    * 메인 카메라가 차지하는 영역. 가로 화면의 좌우 분할에서는 오른쪽 절반이고,
    * null이면 캔버스 전체다 (세로 화면에서는 상어 시점이 위쪽 띠로 덮일 뿐이다).
    */
@@ -240,13 +255,23 @@ export class View {
       this.ghostStroke.phase = 0.8
     }
 
+    if (session.mode !== 'shark') {
+      // 뒤 보기 — 상어 시점과 같은 가벼운 레이어(하늘·물·강둑·나무·언덕·구름·보트)만 그린다
+      this.mirrorCamera = new THREE.PerspectiveCamera(50, 2, 0.1, 700)
+      this.mirrorCamera.layers.set(SHARK_VIEW_LAYER)
+      this.world.enableLayer(SHARK_VIEW_LAYER)
+      enableLayer(this.player.group, SHARK_VIEW_LAYER)
+      if (this.pace) enableLayer(this.pace.group, SHARK_VIEW_LAYER)
+      for (const rival of this.rivals) enableLayer(rival.group, SHARK_VIEW_LAYER)
+    }
+
     // 보트들은 수면에 비친다 — 강 장면이 진짜로 보이는 가장 큰 단서
     markReflective(this.player.group)
     if (this.pace) markReflective(this.pace.group)
     if (this.ghost) markReflective(this.ghost.group)
     if (this.shark) markReflective(this.shark.group)
     for (const rival of this.rivals) markReflective(rival.group)
-    if (this.ghost && this.sharkCamera) enableLayer(this.ghost.group, SHARK_VIEW_LAYER)
+    if (this.ghost && (this.sharkCamera || this.mirrorCamera)) enableLayer(this.ghost.group, SHARK_VIEW_LAYER)
     applyAnisotropy(this.renderer)
     this.applyQuality(this.quality)
   }
@@ -310,6 +335,18 @@ export class View {
   }
 
   /**
+   * 뒤 보기를 그릴 자리를 HUD 틀 요소로 알려준다 (상어 모드면 무시된다).
+   * 틀은 visibility로만 숨기므로 꺼져 있어도 자리를 잴 수 있다. 켜고 끄는 건 render()가 .on 클래스로 한다.
+   */
+  attachMirrorView(frame: HTMLElement | null) {
+    this.mirrorFrame?.classList.remove('on')
+    this.mirrorFrame = frame
+    this.mirrorOn = false
+    const c = this.renderer.domElement
+    this.measureViews(c.clientWidth || 1, c.clientHeight || 1)
+  }
+
+  /**
    * 메인 카메라와 상어 시점 카메라의 화면 영역을 정한다.
    *
    * 상어 시점 틀이 캔버스 높이를 거의 다 차지하면(가로 화면) 좌우 분할이다 — 메인 카메라는 나머지 오른쪽을 맡는다.
@@ -337,6 +374,16 @@ export class View {
         this.sharkCamera.updateProjectionMatrix()
       }
     }
+    this.mirrorRect = null
+    if (this.mirrorCamera && this.mirrorFrame) {
+      const r = this.mirrorFrame.getBoundingClientRect()
+      if (r.width >= 8 && r.height >= 8) {
+        const inset = 2
+        this.mirrorRect = { x: r.left + inset, y: r.top + inset, w: r.width - inset * 2, h: r.height - inset * 2 }
+        this.mirrorCamera.aspect = this.mirrorRect.w / this.mirrorRect.h
+        this.mirrorCamera.updateProjectionMatrix()
+      }
+    }
     if (this.mainRect) {
       const m = this.mainRect
       this.camera.aspect = m.w / m.h
@@ -357,6 +404,39 @@ export class View {
     // 상어가 내 보트 쪽(원점)으로 가는 방향이 +X다. 옆으로 조금 비켜서 지느러미가 날로 보이지 않게 한다
     this.sharkCamera.position.set(s.x - 9.5, 3.4, s.z + 2.6)
     this.sharkCamera.lookAt(s.x + 9, 0.2, s.z * 0.5)
+  }
+
+  /**
+   * 뒤 보기 창을 켜고 카메라를 둔다. 뱃머리 위에서 뒤를 보되, 뒤따르는 보트 쪽으로 조금 돌려 내 선미와 그 보트가 함께 들어온다.
+   * @param behind 가장 가까운 뒤의 상대 — 내가 앞선 거리(m)와 그 보트의 z. 없으면 창을 끈다
+   */
+  private setMirror(behind: { gap: number; z: number } | null) {
+    const on = behind !== null && this.mirrorCamera !== null && this.mirrorFrame !== null
+    if (on !== this.mirrorOn) {
+      this.mirrorOn = on
+      this.mirrorFrame?.classList.toggle('on', on)
+    }
+    if (!on || !behind || !this.mirrorCamera) return
+    const z = behind.z
+    this.mirrorCamera.position.set(7.5, 2.6, z * 0.35)
+    this.mirrorCamera.lookAt(-Math.min(60, 12 + behind.gap * 0.6), 0.3, z * 0.75)
+  }
+
+  /** 뒤 보기 — 메인 렌더 뒤에 작은 창에 한 번 더 그린다. 평면 반사는 메인 카메라 기준이라 여기선 끈다 */
+  private renderMirrorView() {
+    if (!this.mirrorOn || !this.mirrorCamera || !this.mirrorRect) return
+    const renderer = this.renderer
+    const size = renderer.getSize(new THREE.Vector2())
+    const { x, y, w, h } = this.mirrorRect
+    const vy = size.y - y - h
+    renderer.setScissorTest(true)
+    renderer.setScissor(x, vy, w, h)
+    renderer.setViewport(x, vy, w, h)
+    this.world.water.setReflection(null)
+    renderer.render(this.world.scene, this.mirrorCamera)
+    this.world.water.setReflection(this.reflection.enabled ? this.reflection : null)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, size.x, size.y)
   }
 
   /** 상어 시점 — 메인 렌더 뒤에 왼쪽 절반(또는 위쪽 띠)에 한 번 더 그린다. 평면 반사는 메인 카메라 기준이라 여기선 끈다 */
@@ -407,8 +487,8 @@ export class View {
       this.pace.group.position.x = pacePoint.x
       this.pace.group.position.z = pacePoint.z
       this.pace.group.rotation.y = -pacePoint.yaw
-      this.pace.group.visible = Math.abs(m.gap) < ACTOR_VISIBLE_M
-      if (this.pace.group.visible) zs.push(this.pace.group.position.z)
+      this.pace.group.visible = m.gap > -ACTOR_AHEAD_M && m.gap < ACTOR_BEHIND_M
+      if (Math.abs(m.gap) < FRAME_M) zs.push(this.pace.group.position.z)
     }
 
     // ── 상어 (상어 추격) ─────────────────────────────────────
@@ -423,8 +503,8 @@ export class View {
       this.shark.group.position.x = point.x
       this.shark.group.position.z = point.z
       this.shark.group.rotation.y = -point.yaw
-      this.shark.group.visible = sv.gap < ACTOR_VISIBLE_M
-      if (this.shark.group.visible) zs.push(this.shark.group.position.z)
+      this.shark.group.visible = sv.gap < ACTOR_BEHIND_M
+      if (sv.gap < FRAME_M) zs.push(this.shark.group.position.z)
       this.placeSharkCamera()
     }
 
@@ -455,8 +535,8 @@ export class View {
         rig.group.position.x = point.x
         rig.group.position.z = point.z
         rig.group.rotation.y = -point.yaw
-        rig.group.visible = Math.abs(gap) < ACTOR_VISIBLE_M
-        if (rig.group.visible) zs.push(rig.group.position.z)
+        rig.group.visible = gap > -ACTOR_AHEAD_M && gap < ACTOR_BEHIND_M
+        if (Math.abs(gap) < FRAME_M) zs.push(rig.group.position.z)
       }
       place(this.rivalSlot, rv.gap, running ? rv.speed : 0)
       const other = 1 - this.rivalSlot
@@ -493,10 +573,22 @@ export class View {
       this.ghost.group.position.x = gp.x
       this.ghost.group.position.z = gp.z
       this.ghost.group.rotation.y = -gp.yaw
-      this.ghost.group.visible = Math.abs(m.ghostGap) < 90
-      ghostVisible = this.ghost.group.visible
+      this.ghost.group.visible = m.ghostGap > -ACTOR_AHEAD_M && m.ghostGap < ACTOR_BEHIND_M
+      ghostVisible = Math.abs(m.ghostGap) < FRAME_M
       ghostZ = this.ghost.group.position.z
     }
+
+    // ── 뒤 보기: 가장 가까운 상대가 뒤에 있을 때만 ──────────
+    let behind: { gap: number; z: number } | null = null
+    const consider = (gap: number, z: number) => {
+      if (gap > MIRROR_FROM_M && gap < ACTOR_BEHIND_M && (!behind || gap < behind.gap)) behind = { gap, z }
+    }
+    if (running) {
+      if (this.pace) consider(m.gap, this.pace.group.position.z)
+      if (m.rival?.previous && this.rivals.length) consider(m.rival.previous.gap, this.rivals[1 - this.rivalSlot]!.group.position.z)
+      if (this.ghost && m.ghostGap !== null) consider(m.ghostGap, this.ghost.group.position.z)
+    }
+    this.setMirror(behind)
 
     this.world.update(timeSec, m.elapsed, m.distance, this.total, 0)
     this.world.setSegmentBoundary(m.distance, running ? m.boundaryAlong : null)
@@ -540,6 +632,7 @@ export class View {
     if (this.composer) this.composer.render(dt)
     else this.renderer.render(this.world.scene, this.camera)
     this.renderSharkView()
+    this.renderMirrorView()
   }
 
   /** 다음 카메라 프리셋으로. 이름을 돌려준다. */
@@ -565,6 +658,7 @@ export class View {
   }
 
   dispose() {
+    this.mirrorFrame?.classList.remove('on')
     this.composer?.dispose()
     this.composerTarget?.dispose()
     this.shark?.dispose()

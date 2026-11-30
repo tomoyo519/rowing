@@ -478,6 +478,21 @@
     .hud.split .arcade-rail { top: calc(var(--safe-t) + 132px + 30vh + 10px); }
   }
 
+  /* ── 뒤 보기 (클래식·추월) ── 페이스 보트·내 최고·지나간 라이벌이 뒤에 있을 때만 켜진다 (view.ts setMirror).
+     visibility로만 숨겨 꺼져 있어도 자리를 잴 수 있다. 코스 띠 아래 가운데, 안쪽은 비어 있고 3D가 그 자리에 그려진다 */
+  .mirror-view {
+    position: absolute; left: 50%; top: calc(var(--safe-t) + 120px); transform: translateX(-50%);
+    width: min(26vw, 320px); aspect-ratio: 2 / 1; visibility: hidden; pointer-events: none; z-index: 1;
+    border: 2px solid rgba(255,255,255,.42); border-radius: 12px;
+    box-shadow: 0 8px 26px rgba(0,0,0,.35), inset 0 0 0 1px rgba(0,0,0,.35);
+  }
+  .mirror-view.on { visibility: visible; }
+  .mirror-view span {
+    position: absolute; left: 8px; top: 6px; font-size: 10px; font-weight: 700; color: rgba(255,255,255,.85);
+    padding: 1px 6px; border-radius: 5px; background: rgba(6,13,20,.6);
+  }
+  @media (orientation: portrait) { .mirror-view { top: calc(var(--safe-t) + 132px); width: min(42vw, 300px); } }
+
   /* ── 모드 사건 알림 ── 상어 경고·물림, 라이벌 버팀·추월. 2.6초 뒤 사라진다 */
   .mode-toast {
     position: absolute; left: 50%; top: 38%; transform: translateX(-50%);
@@ -1056,6 +1071,8 @@
     <div class="danger-veil" id="danger-veil"></div>
     <!-- 상어 모드의 상어 시점 틀. 가로는 왼쪽 절반, 세로는 위쪽 띠. 3D는 이 요소의 자리에 상어 뒤 카메라로 한 번 더 그린다 (view.ts attachSharkView) -->
     <div class="shark-view" id="shark-view" aria-label="상어 시점"><span class="shark-view-k">상어 시점</span></div>
+    <!-- 뒤 보기: 페이스 보트·내 최고·지나간 라이벌이 뒤에 있을 때만 (view.ts) -->
+    <div class="mirror-view" id="mirror-view" aria-label="뒤 보기"><span>뒤</span></div>
     <!-- 모드 사건 알림: 상어 경고·물림, 라이벌 버팀·추월 -->
     <div class="mode-toast" id="mode-toast" aria-live="assertive"><b id="mode-toast-t"></b><span id="mode-toast-s"></span></div>
 

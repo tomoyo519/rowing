@@ -131,11 +131,12 @@ function bleLogText() {
 function sessionTraceText(): string {
   if (!session) return '(세션 없음)'
   const m = session.metrics()
-  const head = `session course=${session.course.id} mode=${session.mode} base=${session.baseSplit}s phase=${session.phase} elapsed=${m.elapsed.toFixed(1)} dist=${m.distance.toFixed(1)} paceBoat=${session.paceDistance.toFixed(1)} gap=${m.gap.toFixed(1)} speedSource=${m.speedSource} paceDistrusted=${m.paceDistrusted} sim=${source instanceof MockSource}`
+  // d는 기기 거리, sd는 화면 속도 적분 거리 — 둘이 벌어지면 콘솔의 페이스와 거리가 서로 다른 모델이라는 뜻이다
+  const head = `session course=${session.course.id} mode=${session.mode} base=${session.baseSplit}s phase=${session.phase} elapsed=${m.elapsed.toFixed(1)} dist=${m.distance.toFixed(1)} speedDist=${session.speedDistance.toFixed(1)} paceBoat=${session.paceDistance.toFixed(1)} gap=${m.gap.toFixed(1)} speedSource=${m.speedSource} paceDistrusted=${m.paceDistrusted} sim=${source instanceof MockSource}`
   const rows = session.track
     .filter(x => x.t % 10 === 0)
-    .map(x => `${x.t}\t${x.d.toFixed(0)}\t${isFinite(x.split) ? x.split.toFixed(1) : '-'}\t${x.spm.toFixed(1)}\t${x.power.toFixed(0)}`)
-  return [head, 't\td\tsplit\tspm\tW', ...rows].join('\n')
+    .map(x => `${x.t}\t${x.d.toFixed(0)}\t${x.sd.toFixed(0)}\t${isFinite(x.split) ? x.split.toFixed(1) : '-'}\t${x.spm.toFixed(1)}\t${x.power.toFixed(0)}`)
+  return [head, 't\td\tsd\tsplit\tspm\tW', ...rows].join('\n')
 }
 
 /**
@@ -632,6 +633,8 @@ async function startRace() {
   $('shark-view').classList.toggle('on', split)
   $('hud').classList.toggle('split', split)
   view.attachSharkView(split ? $('shark-view') : null)
+  // 클래식·추월에서는 내가 앞설 때 페이스 보트·내 최고가 뒤로 사라진다 — 뒤 보기 창이 그때만 켜진다
+  view.attachMirrorView(split ? null : $('mirror-view'))
   view.resize()
   if (import.meta.env.DEV) (window as unknown as { __rowing: unknown }).__rowing = { session, view, metronome, sharkScore }
 

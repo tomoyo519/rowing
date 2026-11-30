@@ -151,9 +151,9 @@ describe('출발 대기 (armed)', () => {
     expect(s.phase).toBe('running')
     run(s, 1)
     expect(s.metrics().speed).toBeGreaterThan(1.5)
-    // 페이스 보트는 곧바로 목표 속도로 나가므로 첫 샘플이 잠시 늦으면 조금 뒤처진다.
-    // 다만 관성 손실(τ·v ≈ 3m)을 넘겨서는 안 된다.
-    expect(s.metrics().gap).toBeLessThan(0)
+    // 페이스 보트는 곧바로 목표 속도로 나가고, 내 화면 속도도 첫 샘플 속도로 시작한다(관성 손실 없음).
+    // 차이는 화면 속도와 목표의 차이를 적분한 것이라 같은 속도면 0이고, 조금 느려도 관성 손실(τ·v ≈ 3m)을 넘겨서는 안 된다.
+    expect(s.metrics().gap).toBeLessThanOrEqual(0)
     expect(s.metrics().gap).toBeGreaterThan(-2.5)
   })
 

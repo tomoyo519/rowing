@@ -193,20 +193,40 @@ describe('따로 연결한 심박 센서', () => {
   })
 })
 
-describe('기기 페이스 보정', () => {
-  it('기기 페이스가 거리보다 15% 느리게 나오면 화면 페이스를 거리에 맞춰 페이스 보트와 어긋나지 않게 한다', () => {
-    // 목표 2:15(3.70 m/s)로 실제로 젓는데, 기기는 순간 페이스를 15% 느리게(2:35) 보낸다.
-    // 예전엔 화면이 2:35라 사용자가 2:15로 맞추려 더 세게 저으면 페이스 보트가 뒤로 처졌다.
+describe('페이스 보트는 화면 페이스를 따른다', () => {
+  it('기기 페이스가 거리보다 15% 느리게 나와도 화면 페이스는 기기 값 그대로고, 페이스 보트는 그 페이스대로 벌어진다', () => {
+    // 실제(거리)로는 목표 2:15(3.70 m/s)로 젓는데, 콘솔은 순간 페이스를 15% 느리게(2:35) 보낸다.
+    // 화면도 2:35다 — 사용자가 타고 있는 콘솔과 같은 숫자여야 "속도대로 가는데"가 성립한다.
+    // 페이스 보트는 화면 페이스와 목표의 차이를 적분하므로 거리와 무관하게 2:35 vs 2:15만큼 앞서간다.
     const { s, clock } = started(steady, 135)
     const v = 500 / 135
     row(s, clock, 40, v, split => Math.round(split * 1.15))
     const m = s.metrics()
     expect(m.paceDistrusted).toBe(false)
     expect(m.speedSource).toBe('pace')
-    expect(Math.abs(m.split - 135)).toBeLessThan(3)
+    expect(Math.abs(m.split - 155)).toBeLessThan(3)
+    const expectedGap = (500 / 155 - 500 / 135) * 40     // ≈ −19m
+    expect(Math.abs(m.gap - expectedGap)).toBeLessThan(3)
+    // 예전 정의(기기 거리 − 목표×시간)라면 0에 가까웠을 것이다
+    expect(Math.abs(m.distance - v * 40)).toBeLessThan(4)
   })
 
-  it('정지 중 값을 붙드는 기기에서도 배율이 무너지지 않는다', () => {
+  it('화면 페이스가 목표와 같으면 기기 거리가 20% 더 늘어도 페이스 보트는 옆에 있다', () => {
+    // 콘솔이 페이스는 정확히 2:15로 보내면서 거리는 다른 모델로 20% 빨리 쌓는 경우.
+    // 예전엔 거리 기준이라 페이스 보트가 뒤로 처졌다 — 화면은 목표대로인데 "그림자"가 사라졌다.
+    const { s, clock } = started(steady, 135)
+    const v = 500 / 135
+    row(s, clock, 60, v * 1.2, () => 135)
+    const m = s.metrics()
+    expect(Math.abs(m.split - 135)).toBeLessThan(2)
+    expect(Math.abs(m.gap)).toBeLessThan(2)
+    // 기기 거리는 그대로 기록된다 — 평균 스플릿·거리는 기기 기준
+    expect(m.distance).toBeGreaterThan(v * 1.2 * 60 - 10)
+    // 차이는 화면 속도 적분과 페이스 보트 속도 적분의 차 — 상어·라이벌도 쓰는 speedDistance 기준
+    expect(Math.abs(s.speedDistance - v * 60)).toBeLessThan(4)
+  })
+
+  it('정지 중 값을 붙드는 기기에서 멈췄다 다시 저어도 화면 페이스는 기기 값으로 돌아온다', () => {
     const { s, clock } = started(steady, 135)
     const v = 500 / 135
     row(s, clock, 30, v)
