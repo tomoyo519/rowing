@@ -567,6 +567,8 @@ let lastPhase: Phase | null = null
 let earlyUploadDone = false
 /** 기기 페이스를 버리고 거리로 잰 속도로 바꾼 사실을 진단 로그에 한 번만 남기기 위한 직전 값 */
 let lastPaceDistrusted = false
+/** 재미 요소 층에서 예외가 났을 때 세션당 한 번만 기록하고 끄기 위한 표시 */
+let arcadeErrorLogged = false
 
 window.addEventListener('resize', () => { view?.resize(); if (view) hud.resize() })
 window.addEventListener('orientationchange', () => setTimeout(() => { view?.resize(); if (view) hud.resize() }, 150))
@@ -589,6 +591,7 @@ async function startRace() {
     weatherSeed ? `${selectedCourse.id}:${weatherSeed}` : undefined, selectedMode,
   )
   earlyUploadDone = false
+  arcadeErrorLogged = false
   hideModeToast()
   const knownHr = (hrSensor?.status === 'connected' ? lastHr : null) ?? rowerHr
   if (knownHr) session.setExternalHeartRate(knownHr.bpm, knownHr.at)
@@ -790,9 +793,22 @@ function frame(now: number) {
       presence: view.getAmbientPresence(),
     })
     updateHud(dt)
-    // 재미 요소는 HUD 뒤에 — 미니맵 표식은 다음 프레임에 그려진다
-    arcade.frame(session, dt)
-    view.setSplashBoost(1 + arcade.comboLevel * 0.22)
+    // 재미 요소는 HUD 뒤에 — 미니맵 표식은 다음 프레임에 그려진다.
+    // 게임 층의 예외가 레이스 루프·기록·로그 업로드를 멈추면 안 된다. 한 번만 진단 로그에 남기고 계속 간다.
+    try {
+      arcade.frame(session, dt)
+      view.setSplashBoost(1 + arcade.comboLevel * 0.22)
+    } catch (e) {
+      if (!arcadeErrorLogged) {
+        arcadeErrorLogged = true
+        appendBleLog({
+          at: Date.now(), level: 'warning', code: 'arcade.frame.error',
+          message: '재미 요소 처리 중 오류가 나서 이번 세션에서는 건너뜁니다 (레이스는 계속됩니다).',
+          detail: e instanceof Error ? `${e.name}: ${e.message}\n${e.stack ?? ''}`.slice(0, 1200) : String(e),
+        })
+        arcade.stop()
+      }
+    }
     checkFeedback()
     if (session.phase === 'finished') {
       if (session.metrics().progress >= 0.999) cues.finish()
