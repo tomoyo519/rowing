@@ -1,31 +1,37 @@
 import type { RowingMetronome } from './metronome'
+import type { CoxTone } from '../game/cox'
 
 /**
- * 콕스 음성 출력. 문구는 game/cox.ts가 정하고, 여기서는 메트로놈의 오디오 그래프와 음소거 상태를 같이 쓴다
+ * 콕스·피드백 효과음. 문구는 game/cox.ts·feedback.ts가 정하고 자막으로만 보여 주며, 소리는 여기서 세 가지로 낸다 —
+ * 합성 목소리(TTS)는 거슬린다는 피드백으로 뺐다. 메트로놈의 오디오 그래프와 음소거 상태를 같이 쓴다
  * (cues.ts와 같은 이유 — 컨텍스트를 따로 만들면 iOS에서 한쪽이 잠긴다).
- * 콕스는 구간 전환·피드백 음성보다 낮은 우선순위라, 다른 발화가 진행 중이면 끊지 않고 건너뛴다.
  */
 export class CoxVoice {
   constructor(private host: RowingMetronome) {}
 
-  /** 짧은 주목음 뒤에 한 줄. 다른 음성이 말하는 중이면 건너뛴다 */
-  call(text: string, urgent = false) {
-    if (this.host.isMuted || !text) return
-    if (!('speechSynthesis' in window)) return
-    try {
-      if (window.speechSynthesis.speaking) return
-    } catch { /* 지원 안 함 */ }
-    this.tone(urgent ? 740 : 560, 0.08, 0.35)
-    window.setTimeout(() => {
-      if (this.host.isMuted) return
-      try {
-        const u = new SpeechSynthesisUtterance(text)
-        u.lang = 'ko-KR'
-        u.rate = 1.12
-        u.pitch = 1.05
-        window.speechSynthesis.speak(u)
-      } catch { /* 무시 */ }
-    }, 140)
+  /**
+   * 잘할 때·중간·못할 때 효과음.
+   * - good: 밝게 올라가는 장3화음 아르페지오 (C5 E5 G5 C6) — 칭찬
+   * - mid:  같은 높이의 짧은 두 음 (G5 G5) — 안내·예고, 판단 없음
+   * - bad:  낮게 내려가는 두 음 (E4 → C4) — 꾸짖지 않는 "다시"
+   */
+  sfx(tone: CoxTone) {
+    switch (tone) {
+      case 'good':
+        this.tone(523, 0.10, 0.4)
+        this.tone(659, 0.10, 0.4, 0.09)
+        this.tone(784, 0.12, 0.4, 0.18)
+        this.tone(1046, 0.30, 0.42, 0.27)
+        break
+      case 'mid':
+        this.tone(784, 0.07, 0.34)
+        this.tone(784, 0.12, 0.34, 0.12)
+        break
+      case 'bad':
+        this.tone(330, 0.14, 0.36)
+        this.tone(262, 0.28, 0.34, 0.15)
+        break
+    }
   }
 
   /** 콤보 단계 소리 — 단계가 높을수록 음이 올라가고 길어진다 */

@@ -845,7 +845,8 @@ function checkFeedback() {
   const gap = m.shark ? m.shark.gap : m.rival ? m.rival.gap : m.gap
   const fb = buildFeedback(w, gap, idx, soon !== now ? soon : undefined, due, gameModeById(session.mode).actor)
   feedbackModal.show(fb)
-  cues.feedback(fb.title)
+  // 제목을 음성으로 읽지 않는다 — 톤에 맞는 효과음만 (잘함 / 중간 / 못함)
+  coxVoice.sfx(fb.tone === 'great' || fb.tone === 'good' ? 'good' : fb.tone === 'onpace' ? 'mid' : 'bad')
 }
 
 // ── 모드 사건 알림 ──────────────────────────────────────────

@@ -6,7 +6,10 @@ import type { HrEvent } from './hrZone'
 import { seededRandom } from './random'
 
 /**
- * 콕스(cox) — 노 젓는 사람 옆에서 짧게 외치는 목소리.
+ * 콕스(cox) — 노 젓는 사람 옆에서 짧게 외치는 코치.
+ *
+ * 문구는 더 이상 음성(TTS)으로 읽지 않는다 — 합성 목소리가 거슬린다는 피드백이라, 세 가지 효과음(잘함·중간·못함, coxVoice.ts)과
+ * 짧은 자막으로 바꿨다. 그래서 줄마다 톤(lastTone)을 같이 남긴다.
  *
  * "하나, 둘"이 아니라 지금 할 동작 하나를 준다: 다리, 길이, 호흡. 상황(뒤처짐·앞섬·구간 예고·마지막 1분)은 1초에 한 번 보고
  * 40초에 한 번만 말한다. 사건(콤보·파워 구간·백조·체크포인트·심박)은 바로 말하되 4초 안에 겹치지 않는다.
@@ -38,6 +41,9 @@ export interface CoxTick {
   nextLabel: string | null
   nextHarder: boolean
 }
+
+/** 효과음 종류 — 잘할 때(밝게 올라감), 중간(짧은 두 음), 못할 때(낮게 내려감) */
+export type CoxTone = 'good' | 'mid' | 'bad'
 
 export type CoxEvent =
   | ComboEvent
@@ -76,6 +82,8 @@ export class Cox {
   private readonly random: () => number
   /** 이번 세션에서 말한 줄 수 — 테스트·요약용 */
   spoken = 0
+  /** 마지막으로 돌려준 줄의 톤 — 효과음·자막 색을 고른다 */
+  lastTone: CoxTone = 'mid'
 
   constructor(seed = 'cox') {
     this.random = seededRandom(`${seed}:cox`)
@@ -94,10 +102,11 @@ export class Cox {
     return elapsed >= this.hushUntil && elapsed - this.lastSpeechAt >= COX_MIN_GAP
   }
 
-  private speak(elapsed: number, line: string, generic: boolean): string {
+  private speak(elapsed: number, line: string, generic: boolean, tone: CoxTone = 'mid'): string {
     this.lastSpeechAt = elapsed
     if (generic) this.lastGenericAt = elapsed
     this.spoken++
+    this.lastTone = tone
     return line
   }
 
@@ -143,7 +152,7 @@ export class Cox {
     // 3) 오래 뒤처짐
     if (this.behindSince !== null && t.elapsed - this.behindSince >= COX_BEHIND_AFTER) {
       this.behindSince = t.elapsed      // 다음 잔소리는 다시 20초 뒤
-      return this.speak(t.elapsed, this.pick(t.spm >= 30 ? BEHIND_LENGTH : BEHIND_LEGS), true)
+      return this.speak(t.elapsed, this.pick(t.spm >= 30 ? BEHIND_LENGTH : BEHIND_LEGS), true, 'bad')
     }
     // 4) 너무 앞섬
     if (this.aheadSince !== null && t.elapsed - this.aheadSince >= COX_AHEAD_AFTER) {
@@ -153,7 +162,7 @@ export class Cox {
     // 5) 목표 유지 칭찬
     if (!behind && !ahead && isFinite(t.delta) && t.elapsed - this.lastPraiseAt >= COX_PRAISE_GAP) {
       this.lastPraiseAt = t.elapsed
-      return this.speak(t.elapsed, this.pick(PRAISE), true)
+      return this.speak(t.elapsed, this.pick(PRAISE), true, 'good')
     }
     return null
   }
@@ -163,7 +172,7 @@ export class Cox {
     const line = lineFor(e)
     if (!line) return null
     if (!this.canSpeak(elapsed)) return null
-    return this.speak(elapsed, line, false)
+    return this.speak(elapsed, line, false, toneFor(e))
   }
 
   reset() {
@@ -178,6 +187,18 @@ export class Cox {
     this.saidLast30 = false
     this.hushUntil = -Infinity
     this.spoken = 0
+  }
+}
+
+/** 사건 → 톤. 잘한 일은 good, 놓친 일은 bad, 예고·안내는 mid */
+export function toneFor(e: CoxEvent): CoxTone {
+  switch (e.kind) {
+    case 'combo-milestone': case 'hr-boost': return 'good'
+    case 'combo-break': case 'hr-high': return 'bad'
+    case 'zone-end': return e.success ? 'good' : 'bad'
+    case 'swans-result': return e.success ? 'good' : 'bad'
+    case 'checkpoint': return e.pass.gap >= 0 ? 'good' : 'bad'
+    default: return 'mid'
   }
 }
 

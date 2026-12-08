@@ -52,12 +52,6 @@ export class AudioCues {
     this.say(label)
   }
 
-  /** 5분 피드백 — 제목만. 본문까지 읽으면 너무 길다. */
-  feedback(title: string) {
-    this.tone(700, 0.09, 0.4)
-    this.say(title, 0.35)
-  }
-
   finish() {
     this.tone(660, 0.16, 0.55)
     this.tone(880, 0.16, 0.55, 0.15)

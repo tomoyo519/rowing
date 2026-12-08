@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { toneFor } from './cox'
 import {
   Cox, lineFor, COX_MIN_GAP, COX_GENERIC_GAP, COX_BEHIND_AFTER, COX_AHEAD_DELTA, COX_AHEAD_AFTER, COX_PRAISE_GAP,
   COX_PRESEGMENT_AT, type CoxTick, type CoxEvent,
@@ -276,5 +277,35 @@ describe('lineFor', () => {
 
   it('출발 신호는 콕스가 말하지 않는다', () => {
     expect(lineFor({ kind: 'launch' })).toBeNull()
+  })
+})
+
+describe('톤 (효과음 선택)', () => {
+  it('칭찬은 good, 뒤처짐은 bad, 예고·마지막 1분은 mid로 남긴다', () => {
+    const praise = new Cox('a')
+    let line: string | null = null
+    for (let t = 1; t <= 120 && !line; t++) line = praise.tick(tick({ elapsed: t, remaining: 1800 - t, delta: 0 }))
+    expect(line).not.toBeNull()
+    expect(praise.lastTone).toBe('good')
+
+    const behind = new Cox('a')
+    line = null
+    for (let t = 1; t <= 60 && !line; t++) line = behind.tick(tick({ elapsed: t, remaining: 1800 - t, delta: 6 }))
+    expect(line).not.toBeNull()
+    expect(behind.lastTone).toBe('bad')
+
+    const last = new Cox('a')
+    expect(last.tick(tick({ elapsed: 11, remaining: 50 }))).not.toBeNull()
+    expect(last.lastTone).toBe('mid')
+  })
+
+  it('사건 톤: 성공은 good, 실패·과열은 bad, 예고·날씨는 mid', () => {
+    expect(toneFor({ kind: 'combo-milestone', count: 10, level: 1 })).toBe('good')
+    expect(toneFor({ kind: 'combo-break', count: 12 })).toBe('bad')
+    expect(toneFor({ kind: 'zone-end', zone: { index: 0, start: 0, end: 30 }, success: false, avgSplit: 140, targetSplit: 135, deltaSec: 5 })).toBe('bad')
+    expect(toneFor({ kind: 'swans-result', success: true, margin: 2 })).toBe('good')
+    expect(toneFor({ kind: 'hr-high', zone: 5 })).toBe('bad')
+    expect(toneFor({ kind: 'zone-soon', zone: { index: 0, start: 100, end: 130 }, startsIn: 10 })).toBe('mid')
+    expect(toneFor({ kind: 'weather', label: '비', mult: 1.5 })).toBe('mid')
   })
 })

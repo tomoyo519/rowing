@@ -126,7 +126,7 @@ export class Arcade {
     const wb = this.weather.update(elapsed)
     this.mult = wb.mult
     if (wb.changed && running && wb.label !== this.multLabel) {
-      this.onEvent({ kind: 'weather', label: wb.label, mult: wb.mult }, elapsed)
+      this.onEvent({ kind: 'weather', label: wb.label, mult: wb.mult })
     }
     this.multLabel = wb.label
     if (running) this.ledger.addDistance(m.distance, wb.mult)
@@ -150,31 +150,31 @@ export class Arcade {
       if (this.stoppedFor > 3 && this.combo.count > 0) {
         const e = this.combo.onStop()
         this.hud.setCombo(0, 0, false)
-        if (e) this.onEvent(e, elapsed)
+        if (e) this.onEvent(e)
       }
     } else {
       this.stoppedFor = 0
     }
 
     // ── 파워 구간 ──
-    if (running) for (const e of this.zones.update(elapsed, m.distance, m.targetSplit)) this.onEvent(e, elapsed)
+    if (running) for (const e of this.zones.update(elapsed, m.distance, m.targetSplit)) this.onEvent(e)
     const zv = this.zones.view(elapsed, m.distance, m.targetSplit)
     this.hud.setZone(zv)
 
     // ── 백조 떼 (파워 구간과 겹치지 않게) ──
     const nextZoneIn = this.zones.nextStartsIn(elapsed)
     const blocked = zv !== null || (nextZoneIn !== null && nextZoneIn < 25)
-    if (running) for (const e of this.swans.update(elapsed, m.distance, m.speed, blocked)) this.onEvent(e, elapsed)
+    if (running) for (const e of this.swans.update(elapsed, m.distance, m.speed, blocked)) this.onEvent(e)
     const sv = this.swans.view(elapsed, m.distance)
     this.hud.setSwans(sv)
 
     // ── 랜드마크 체크포인트 ──
     if (running) {
-      for (const p of this.checkpoints.update(m.distance, elapsed, m.gap, m.ghostGap)) this.onEvent({ kind: 'checkpoint', pass: p }, elapsed)
+      for (const p of this.checkpoints.update(m.distance, elapsed, m.gap, m.ghostGap)) this.onEvent({ kind: 'checkpoint', pass: p })
     }
 
     // ── 심박 존 ──
-    for (const e of this.hr.update(dt, running ? m.heartRate : undefined)) this.onEvent(e, elapsed)
+    for (const e of this.hr.update(dt, running ? m.heartRate : undefined)) this.onEvent(e)
     this.hud.setHr(m.heartRate !== undefined && m.heartRate > 0
       ? { fill: this.hr.fill, zone: this.hr.zone, target: this.hr.targetZone, boosting: this.hr.boosting }
       : null)
@@ -199,7 +199,12 @@ export class Arcade {
       nextStepIn: m.nextStep?.startsIn ?? null, nextLabel: m.nextStep?.label ?? null,
       nextHarder: m.nextStep ? m.nextStep.intensity > m.intensity + 0.02 : false,
     })
-    if (line) this.voice.call(line)
+    // 음성 대신: 톤에 맞는 효과음 + 짧은 자막. 사건 알림과 겹치면 사건 쪽이 이긴다 (toast가 덮는다)
+    if (line) {
+      const tone = this.cox.lastTone
+      this.voice.sfx(tone)
+      this.hud.toast(line, '', tone === 'good' ? 'win' : tone === 'bad' ? 'warn' : 'info')
+    }
   }
 
   private onStroke(delta: number) {
@@ -208,7 +213,7 @@ export class Arcade {
     const good = this.combo.count > before
     this.hud.setCombo(this.combo.count, this.combo.level, good)
     this.hud.setComboBest(this.combo.best)
-    if (e) this.onEvent(e, this.session?.elapsed ?? 0)
+    if (e) this.onEvent(e)
   }
 
   private coins(label: string, coins: number) {
@@ -216,7 +221,7 @@ export class Arcade {
     this.hud.coinPop()
   }
 
-  private onEvent(e: CoxEvent | ComboEvent | ZoneEvent | SwanEvent | HrEvent, elapsed: number) {
+  private onEvent(e: CoxEvent | ComboEvent | ZoneEvent | SwanEvent | HrEvent) {
     const friend = this.opts?.friendGhostName
     switch (e.kind) {
       case 'combo-milestone': {
@@ -288,8 +293,7 @@ export class Arcade {
       case 'launch':
         break
     }
-    const line = this.cox.event(e, elapsed)
-    if (line) this.voice.call(line, e.kind === 'zone-start' || e.kind === 'swans-appear')
+    // 사건은 위에서 각자 소리·알림을 냈다 — 콕스가 덧붙여 말하지 않는다 (음성 없음)
   }
 
   /**
