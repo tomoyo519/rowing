@@ -690,10 +690,11 @@
   @keyframes cd-ring { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 1; } }
   .countdown.ready .cd-ring, .countdown.go .cd-ring { opacity: 0; }
   .countdown.go .cd-num { color: var(--st-ahead-ink); }
-  .cd-num { font-size: 150px; font-weight: 800; line-height: 1; white-space: nowrap; }
-  /* 두 글자 문구는 150px이면 240px 링보다 넓어 한 글자씩 줄바꿈된다 */
+  .cd-num { font-size: 150px; font-weight: 800; line-height: 1; white-space: nowrap; word-break: keep-all; }
+  /* 두 글자 문구는 150px이면 240px 링보다 넓어 한 글자씩 줄바꿈된다. 글꼴이 넓은 기기도 있어 '준비'·'시작'일 땐 링 상자가 글자 폭만큼 늘어난다 */
   .countdown.ready .cd-num, .countdown.go .cd-num { font-size: 96px; }
-  .cd-sub { font-size: 18px; font-weight: 600; color: rgba(255,255,255,.82); letter-spacing: .04em; min-height: 24px; white-space: nowrap; }
+  .countdown.ready .cd-wrap, .countdown.go .cd-wrap { width: auto; min-width: 240px; padding: 0 16px; }
+  .cd-sub { font-size: 18px; font-weight: 600; color: rgba(255,255,255,.82); letter-spacing: .04em; min-height: 24px; white-space: nowrap; word-break: keep-all; }
   /* 숫자가 크게 떴다가 가라앉으며 1초를 채운다 — 넘어가는 순간이 또렷하다 */
   .cd-num.pop { animation: cd-pop .95s cubic-bezier(.2,.8,.2,1) both; }
   @keyframes cd-pop {
