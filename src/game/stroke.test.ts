@@ -29,8 +29,8 @@ describe('catchError', () => {
     expect(catchError(0.12)).toBeCloseTo(-0.12)
     expect(catchError(0.85)).toBeCloseTo(0.15)
     expect(catchError(0)).toBe(-0)
-    expect(catchError(0.25)).toBeCloseTo(-0.25)
-    expect(catchError(0.26)).toBeCloseTo(0.74)
+    expect(catchError(0.34)).toBeCloseTo(-0.34)
+    expect(catchError(0.36)).toBeCloseTo(0.64)
   })
 })
 
@@ -42,8 +42,8 @@ describe('StrokeEngine 위상 보정', () => {
     e.phase = 0.85
     e.onSample(26, 1, 1000)         // 실제로는 캐치인데 화면은 아직 0.85
     const phases = run(e, 0.6)
-    // 26spm은 프레임당 0.0072 전진. 3.5배 한도라 0.026을 넘지 않는다.
-    expect(maxJump(phases)).toBeLessThan(0.03)
+    // 26spm은 프레임당 0.0072 전진. 1.9배 한도라 0.014를 넘지 않는다.
+    expect(maxJump(phases)).toBeLessThan(0.015)
     // 0.6초 뒤엔 오차가 흡수되어 있어야 한다: 보정 없이 굴렸을 때(0.85 + 0.26 = 0.11)보다 앞서 있다
     expect(phases.at(-1)!).toBeGreaterThan(0.2)
   })
@@ -157,6 +157,37 @@ describe('레이트 0 처리와 coast', () => {
     run(e, 1)
     expect(e.spm).toBeGreaterThan(20)
     expect(e.spm).toBeLessThan(35)
+  })
+
+  it('기기 strokeRate가 실제보다 늦게(20% 낮게) 와도 간격으로 잰 레이트로 굴려 보정이 작다', () => {
+    // 실제 25spm(2.4초 간격)인데 콘솔은 평균이 덜 따라와 20을 보낸다. 예전엔 20으로 굴려 스트로크마다 20%씩 오차가 쌓였고
+    // 그걸 3.5배 속도로 몰아 보정해 아바타가 매번 확 빨라졌다.
+    const e = new StrokeEngine()
+    let at = 0
+    const errors: number[] = []
+    for (let n = 0; n < 8; n++) {
+      e.onSample(20, 10 + n, at, true)
+      if (n >= 3) errors.push(Math.abs((e as unknown as { correction: number }).correction))
+      run(e, 2.4)
+      at += 2400
+    }
+    expect(e.spm).toBeGreaterThan(23.5)
+    expect(e.spm).toBeLessThan(26.5)
+    // 간격 레이트가 자리 잡은 뒤의 보정은 작다 — 20%가 아니라 몇 % 안쪽
+    expect(Math.max(...errors)).toBeLessThan(0.08)
+  })
+
+  it('간격 레이트가 기기 레이트와 35% 넘게 다르면(이중 카운트) 기기 레이트를 믿는다', () => {
+    const e = new StrokeEngine()
+    let at = 0
+    for (let n = 0; n < 6; n++) {
+      // 1.2초마다 카운트가 오르지만(50spm처럼 보임) 기기는 25라고 한다
+      e.onSample(25, 10 + n, at, true)
+      run(e, 1.2)
+      at += 1200
+    }
+    expect(e.spm).toBeGreaterThan(23)
+    expect(e.spm).toBeLessThan(27)
   })
 
   it('60spm 넘는 레이트는 잘못 파싱된 패킷이라 무시한다', () => {

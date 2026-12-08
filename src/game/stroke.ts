@@ -10,6 +10,11 @@
  * 예를 들어 리커버리 중(phase 0.85)에 패킷이 오면 노가 순간이동한다.
  * 그래서 오차를 correction에 담아 두고 몇 프레임에 걸쳐 흡수한다 — 위상이 잠깐
  * 빨라지거나 느려질 뿐 절대 역행하지 않아서 화면에는 끊김이 보이지 않는다.
+ *
+ * 보정이 커지는 진짜 원인은 외삽 레이트가 틀린 것이다. 기기의 strokeRate는 0.5spm 단위로 양자화되고 몇 스트로크 평균이라
+ * 레이트가 바뀔 때 늦게 따라오는데, 늦은 레이트로 굴리면 strokeCount가 올 때마다 10~30%씩 오차가 쌓여 그걸 한꺼번에 보정하느라
+ * 아바타가 매 스트로크 "확 빨라졌다 느려졌다" 했다. 그래서 레이트는 **스트로크 완료 간격**으로 직접 재고(두 번 이상 쟀고 신선하면),
+ * 기기 strokeRate는 간격을 못 잴 때만 쓴다. 보정 자체도 0.45~1.9배 범위에서 0.28초에 걸쳐 천천히 녹인다.
  */
 
 export interface Pose {
@@ -60,8 +65,12 @@ export class StrokeEngine {
 
   private lastStrokeCount: number | null = null
   private targetSpm = 0
-  /** 마지막 스트로크 감지 시각 (performance.now 기준 ms) */
-  private lastCatchAt = 0
+  /** 마지막 스트로크 감지 시각 (performance.now 기준 ms). 음수면 아직 없다 */
+  private lastCatchAt = -1
+  /** 스트로크 완료 간격으로 잰 레이트 (spm). 0이면 아직 없다 */
+  private intervalSpm = 0
+  /** 간격 레이트를 연속으로 몇 번 쟀는지 — 둘은 돼야 믿는다 (첫 간격은 카운트다운 전 값과 섞일 수 있다) */
+  private intervals = 0
   /** 아직 흡수하지 못한 위상 오차. update()에서 조금씩 덜어낸다. */
   private correction = 0
 
@@ -95,18 +104,6 @@ export class StrokeEngine {
   onSample(strokeRate: number | undefined, strokeCount: number | undefined, at: number, moving = false) {
     // 거리나 스트로크가 실제로 늘었으면 이전 리커버리에서 시작된 0-rate 타이머는 끝난 것이다.
     if (moving) this.zeroRateSince = null
-    if (strokeRate !== undefined) {
-      if (strokeRate > 0 && strokeRate <= MAX_SPM) {
-        this.targetSpm = strokeRate
-        this.zeroRateSince = null
-      } else if (strokeRate === 0 && !moving) {
-        // 기기가 레이트 0을 충분히 오래 보고하면 노를 놓은 것이다. 예전엔 무시해서 아바타가 영원히 저었다.
-        // 스트로크 사이에 잠깐 0을 보내는 콘솔이 있어 시간으로 판단한다.
-        this.zeroRateSince ??= at
-        if (at - this.zeroRateSince >= ZERO_RATE_MS) this.targetSpm = 0
-      }
-      // 60spm 넘는 값은 잘못 파싱된 패킷이다 — 무시
-    }
 
     if (strokeCount !== undefined) {
       if (this.lastStrokeCount !== null && strokeCount > this.lastStrokeCount) {
@@ -114,15 +111,49 @@ export class StrokeEngine {
         // 위상을 직접 건드리지 않고 오차만 기록해서 update()가 부드럽게 따라잡게 한다.
         // 여러 스트로크가 한 패킷에 몰려 들어와도 목표는 어차피 catch 하나다.
         this.correction = catchError(this.phase - STROKE_COUNT_PHASE)
-        // 기기가 spm을 안 주는 경우, 스트로크 간격에서 직접 계산
-        if ((strokeRate === undefined || (strokeRate === 0 && moving)) && this.lastCatchAt > 0) {
-          const dtMin = (at - this.lastCatchAt) / 60000
-          if (dtMin > 0.005 && dtMin < 0.2) this.targetSpm = 1 / dtMin
+        // 스트로크 간격으로 레이트를 잰다 — 한 패킷에 여럿이 몰렸으면 나눈다. 6초 넘는 간격은 멈췄다 다시 저은 것이라 버린다
+        if (this.lastCatchAt >= 0) {
+          const dtMin = (at - this.lastCatchAt) / 60000 / (strokeCount - this.lastStrokeCount)
+          if (dtMin >= 1 / MAX_SPM && dtMin <= INTERVAL_MAX_MIN) {
+            const spmNow = 1 / dtMin
+            this.intervalSpm = this.intervalSpm > 0 ? this.intervalSpm + (spmNow - this.intervalSpm) * INTERVAL_BLEND : spmNow
+            this.intervals++
+          } else {
+            this.intervalSpm = 0
+            this.intervals = 0
+          }
         }
+        this.lastCatchAt = at
+      } else if (this.lastStrokeCount === null) {
+        // 처음 본 카운트는 간격의 기준점일 뿐이다
         this.lastCatchAt = at
       }
       this.lastStrokeCount = strokeCount
     }
+
+    const rate = this.pickRate(strokeRate, at)
+    if (rate !== null) {
+      this.targetSpm = rate
+      this.zeroRateSince = null
+    } else if (strokeRate === 0 && !moving) {
+      // 기기가 레이트 0을 충분히 오래 보고하면 노를 놓은 것이다. 예전엔 무시해서 아바타가 영원히 저었다.
+      // 스트로크 사이에 잠깐 0을 보내는 콘솔이 있어 시간으로 판단한다.
+      this.zeroRateSince ??= at
+      if (at - this.zeroRateSince >= ZERO_RATE_MS) this.targetSpm = 0
+    }
+    // 60spm 넘는 값은 잘못 파싱된 패킷이다 — 무시
+  }
+
+  /**
+   * 외삽에 쓸 레이트. 간격 레이트가 신선하고(마지막 완료가 1.5 사이클 안) 둘 이상 쟀으면 그걸 쓴다 —
+   * 기기 레이트와 35% 넘게 다르면(이중 카운트·분할 알림) 기기 레이트를 믿는다. 둘 다 없으면 null.
+   */
+  private pickRate(deviceRate: number | undefined, at: number): number | null {
+    const device = deviceRate !== undefined && deviceRate > 0 && deviceRate <= MAX_SPM ? deviceRate : null
+    const fresh = this.intervalSpm > 0 && this.intervals >= 2
+      && at - this.lastCatchAt <= 1.5 * 60000 / this.intervalSpm
+    if (fresh && (device === null || Math.abs(this.intervalSpm - device) <= 0.35 * device + 1)) return this.intervalSpm
+    return device
   }
 
   /** 매 프레임 호출. dt 단위는 초. */
@@ -137,9 +168,9 @@ export class StrokeEngine {
       // 쌓인 오차를 조금씩 덜어 위상에 얹는다.
       if (this.correction !== 0) {
         let applied = this.correction * (1 - Math.exp(-dt / CORRECTION_TAU))
-        // 아무리 밀려도 기본 속도의 30%로는 계속 나아가고, 아무리 당겨도 3.5배는 넘지 않는다.
-        // 멈추거나 되감기면 그게 바로 눈에 보이는 끊김이다.
-        applied = Math.max(-base * 0.7, Math.min(base * 2.5, applied))
+        // 아무리 밀려도 기본 속도의 45%로는 계속 나아가고, 아무리 당겨도 1.9배는 넘지 않는다.
+        // 멈추거나 되감기면 그게 바로 눈에 보이는 끊김이고, 3.5배로 몰아 당기면 "확 빨라졌다 느려지는" 게 보인다.
+        applied = Math.max(-base * CORRECTION_SLOW, Math.min(base * CORRECTION_FAST, applied))
         this.correction -= applied
         advance = base + applied
         if (Math.abs(this.correction) < 1e-4) this.correction = 0
@@ -180,7 +211,9 @@ export class StrokeEngine {
     this.spm = 0
     this.targetSpm = 0
     this.lastStrokeCount = null
-    this.lastCatchAt = 0
+    this.lastCatchAt = -1
+    this.intervalSpm = 0
+    this.intervals = 0
     this.correction = 0
     this.zeroRateSince = null
     this.rng = this.initialRng
@@ -282,14 +315,22 @@ export class StrokeEngine {
 /**
  * 위상 오차를 흡수하는 시간 상수 (초).
  * 짧으면 보정이 튀어 보이고, 길면 노 젓는 타이밍이 실제보다 밀린다.
- * 0.16초면 가장 빠른 레이스 페이스(약 40spm, 사이클 1.5초)에서도 한 사이클 안에 흡수된다.
+ * 0.28초면 가장 빠른 레이스 페이스(약 40spm, 사이클 1.5초)에서도 반 사이클 안에 흡수되고, 레이트를 간격으로 재서 오차 자체가 작다.
  */
-const CORRECTION_TAU = 0.16
+const CORRECTION_TAU = 0.28
+/** 보정 중 기본 전진 속도에 더하거나 빼는 한도 (기본 속도 배수) — 0.45배~1.9배 사이에서만 움직인다 */
+const CORRECTION_SLOW = 0.55
+const CORRECTION_FAST = 0.9
+/** 간격 레이트의 평활 — 새 간격을 이만큼 섞는다. BLE 도착 시각은 ±0.1~0.2초 흔들린다 */
+const INTERVAL_BLEND = 0.5
+/** 이보다 긴(분) 스트로크 간격은 멈췄다 다시 저은 것이다 — 6초, 10spm */
+const INTERVAL_MAX_MIN = 0.1
 /**
  * 이 위상 아래에서 멈추면 캐치로 살짝 되돌아간다.
  * 그보다 뒤면 한 바퀴 마저 돌아 캐치에 서는 쪽이 자연스럽다.
+ * 보정의 방향도 같은 경계다 — 0.35까지는 느려져서 기다리고, 넘었으면 빨라져서 따라잡는다 (가까운 쪽).
  */
-const CATCH_EASE_BACK = 0.25
+const CATCH_EASE_BACK = 0.35
 /** 멈출 때 캐치까지 마저 가는 최소 속도 (위상/초) */
 const STOP_MIN_RATE = 0.25
 /**
@@ -307,7 +348,7 @@ const MAX_SPM = 60
  * 지금 위상에서 캐치(0)까지 가는 데 필요한 위상 변화량.
  *
  * 사이클을 거의 다 돈 상태면 앞으로 조금 더 밀고(+), 캐치를 살짝 지났으면 되감는다(-).
- * 0.25를 경계로 잡아 리커버리 중에 온 패킷이 스트로크를 되감지 않게 한다.
+ * 0.35를 경계로 잡아 리커버리 중에 온 패킷이 스트로크를 되감지 않게 한다.
  */
 export function catchError(phase: number): number {
   const p = ((phase % 1) + 1) % 1
