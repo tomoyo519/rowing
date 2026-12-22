@@ -205,10 +205,26 @@ const note = $('connect-note')
 const isIPad = /iPad/i.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 if (!navigator.bluetooth) {
-  note.innerHTML = '이 브라우저는 Web Bluetooth를 지원하지 않습니다.<br>' +
-    'iPad에서는 <b>Bluefy 앱을 먼저 열고, Bluefy 주소창에 이 사이트 주소를 직접 입력</b>하세요. ' +
-    'Safari나 ChatGPT 안에서 연 링크로는 기기 선택창이 뜨지 않습니다.<br>' +
-    '데스크톱은 Chrome/Edge를 쓰면 됩니다.<br>시뮬레이터는 어디서든 동작합니다.'
+  // 12-14 실기기 로그: iPad Chrome(CriOS)에서 연결 버튼을 8번 눌렀다 — iPad의 Chrome·Safari에는 Web Bluetooth가 없다.
+  // 아래쪽 회색 메모는 안 읽히므로 연결 버튼을 숨기고 그 자리에 안내 카드를 세운다. 시뮬레이터·기록은 그대로 쓸 수 있다.
+  const ua = navigator.userAgent
+  const browser = /CriOS/.test(ua) ? 'Chrome' : /FxiOS/.test(ua) ? 'Firefox' : /EdgiOS/.test(ua) ? 'Edge' : isIPad ? 'Safari' : '이 브라우저'
+  const url = `${location.origin}${location.pathname}`
+  $('btn-ble').hidden = true
+  $('btn-ble-all').hidden = true
+  $('ble-help').hidden = true
+  $('no-ble').hidden = false
+  $('no-ble-title').textContent = isIPad
+    ? `iPad ${browser}에서는 로잉머신에 연결할 수 없습니다`
+    : '이 브라우저는 Web Bluetooth를 지원하지 않습니다'
+  if (!isIPad) $('no-ble-body').textContent = '데스크톱은 Chrome 또는 Edge로 이 주소를 열면 연결됩니다. iPad는 Bluefy 앱을 쓰세요.'
+  $('no-ble-url').textContent = url
+  $('no-ble-copy').addEventListener('click', async () => {
+    const button = $<HTMLButtonElement>('no-ble-copy')
+    try { await navigator.clipboard.writeText(url); button.textContent = '복사됨' } catch { button.textContent = '길게 눌러 복사' }
+    window.setTimeout(() => { button.textContent = '주소 복사' }, 1_600)
+  })
+  note.innerHTML = '시뮬레이터는 어디서든 동작합니다. 로잉머신 연결은 Bluefy(iPad) 또는 Chrome/Edge(데스크톱)에서만 됩니다.'
 } else if (!window.isSecureContext) {
   note.innerHTML = '현재 <b>HTTPS가 아닙니다.</b> Web Bluetooth는 secure context에서만 동작합니다.<br>' +
     '<code>npm run tunnel</code>로 HTTPS 주소를 만들어 접속하세요.'

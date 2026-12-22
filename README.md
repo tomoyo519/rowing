@@ -33,6 +33,9 @@ npm run tunnel           # 터미널 2 → https://xxx.trycloudflare.com
 `cloudflared`가 없으면 `brew install cloudflared` (또는 `ngrok http 5173`).
 나온 HTTPS 주소를 iPad의 Bluefy에서 열면 됩니다. 핫 리로드도 그대로 동작합니다.
 
+iPad의 Chrome·Safari에는 Web Bluetooth가 없습니다. 그런 브라우저로 열면 연결 버튼 대신 Bluefy 설치·주소 복사 안내 카드가 섭니다
+(연결 시도가 애초에 되지 않아 진단 로그에 `preflight.bluetooth` 오류만 쌓이던 경우입니다).
+
 ### 심박과 진단 로그
 
 로잉머신이 FTMS Rower Data에 심박을 싣지 않으면(벨트를 기기에 짝지어야만 싣거나, 아예 안 싣는 기기가 많습니다) HUD의 심박 칸은 `—`로 남습니다.

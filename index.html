@@ -98,6 +98,16 @@
     margin-top: 10px; color: var(--muted); font-size: 12px; line-height: 1.5;
     text-align: center;
   }
+  /* Web Bluetooth가 없는 브라우저(iPad Chrome·Safari)에서 연결 버튼 자리에 서는 안내 카드.
+     12-14 실기기 로그: Chrome에서 연결 버튼을 8번 눌렀다 — 아래쪽 회색 메모로는 안 읽힌다 */
+  .no-ble { padding: 16px 18px; margin-bottom: 12px; border-color: rgba(255,182,72,.5); background: linear-gradient(180deg, rgba(255,182,72,.08), transparent 60%), var(--panel); }
+  .no-ble[hidden] { display: none; }
+  .no-ble > b { display: block; font-size: 17px; margin-bottom: 6px; }
+  .no-ble p { margin: 0 0 10px; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+  .no-ble ol { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.9; }
+  .no-ble a { color: var(--accent-2); }
+  .no-ble-url { display: inline-block; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(255,255,255,.07); padding: 2px 8px; border-radius: 6px; margin: 0 6px 0 2px; user-select: text; -webkit-user-select: text; }
+  .no-ble .hr-btn { padding: 5px 10px; font-size: 12px; vertical-align: middle; }
   .ble-log {
     position: fixed; z-index: 20; left: 50%; bottom: calc(var(--safe-b) + 18px);
     width: min(560px, calc(100vw - 28px)); transform: translateX(-50%);
@@ -927,10 +937,20 @@
     <h1>makeRowing</h1>
     <p class="sub">FTMS 로잉머신을 연결하고 코스를 저어보세요.</p>
     <div class="build-stamp" id="build-stamp" aria-label="빌드 버전"></div>
+    <!-- Web Bluetooth가 없는 브라우저에서만 보인다 (main.ts) -->
+    <section class="no-ble card" id="no-ble" hidden>
+      <b id="no-ble-title">이 브라우저에서는 로잉머신에 연결할 수 없습니다</b>
+      <p id="no-ble-body">iPad의 Chrome·Safari에는 Web Bluetooth가 없습니다. 무료 앱 <b>Bluefy</b>에서 이 주소를 열어야 로잉머신이 잡힙니다.</p>
+      <ol>
+        <li>App Store에서 <a href="https://apps.apple.com/app/id1492822055" target="_blank" rel="noopener">Bluefy – Web BLE Browser</a> 설치</li>
+        <li>Bluefy 주소창에 이 주소 입력: <span class="no-ble-url" id="no-ble-url"></span><button class="hr-btn" id="no-ble-copy" type="button">주소 복사</button></li>
+        <li>Bluefy에서 <b>로잉머신 연결</b> 누르기 (처음엔 iPad 설정 → 개인정보 보호 및 보안 → Bluetooth에서 Bluefy 허용)</li>
+      </ol>
+    </section>
     <button id="btn-ble" class="btn">로잉머신 연결</button>
     <div style="height:10px"></div>
     <button id="btn-ble-all" class="btn ghost">주변 Bluetooth 기기 전체 보기</button>
-    <div class="ble-help">iPad에서는 기본 연결 버튼도 전체 기기 선택창을 엽니다. 목록에서 로잉머신 이름을 선택하세요.</div>
+    <div class="ble-help" id="ble-help">iPad에서는 기본 연결 버튼도 전체 기기 선택창을 엽니다. 목록에서 로잉머신 이름을 선택하세요.</div>
     <div style="height:12px"></div>
     <button id="btn-sim" class="btn ghost">시뮬레이터로 둘러보기</button>
     <div style="height:12px"></div>
