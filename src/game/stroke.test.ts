@@ -177,6 +177,15 @@ describe('레이트 0 처리와 coast', () => {
     expect(Math.max(...errors)).toBeLessThan(0.08)
   })
 
+  it('기기가 레이트를 아예 안 주면 첫 간격부터 그 레이트로 젓는다', () => {
+    const e = new StrokeEngine()
+    e.onSample(undefined, 10, 0, false)
+    e.onSample(undefined, 11, 2400, true)
+    run(e, 1.5)
+    expect(e.spm).toBeGreaterThan(20)
+    expect(e.spm).toBeLessThan(27)
+  })
+
   it('간격 레이트가 기기 레이트와 35% 넘게 다르면(이중 카운트) 기기 레이트를 믿는다', () => {
     const e = new StrokeEngine()
     let at = 0

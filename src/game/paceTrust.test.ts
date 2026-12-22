@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  Session, PACE_DISTRUST_AFTER_MS, BASE_SPLIT_MIN, BASE_SPLIT_MAX,
+  Session, PACE_DISTRUST_AFTER_MS, PACE_RETRUST_AFTER_MS, BASE_SPLIT_MIN, BASE_SPLIT_MAX,
 } from './state'
 import { COURSES, projectedDistance } from './courses'
 import { speedToSplit } from './physics'
@@ -115,13 +115,25 @@ describe('기기 페이스와 거리가 어긋날 때', () => {
     expect(s.metrics().paceDistrusted).toBe(false)
   })
 
-  it('불신 뒤에도 페이스가 다시 거리와 맞아 들어가면 같은 시간을 두고 되돌린다', () => {
+  it('불신 뒤에는 페이스가 거리와 1분 동안 딱 붙어 있어야 되돌린다 — 잠깐 맞는 것으로는 안 된다', () => {
     const { s, clock } = started()
     row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0, split => Math.round(split * 10))
     expect(s.metrics().paceDistrusted).toBe(true)
+    // 예전 규칙(6초)이면 여기서 되돌렸다 — 엉뚱한 값이 실제 페이스를 스쳐 지나가는 동안 다시 믿어 버린다
     row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0)
+    expect(s.metrics().paceDistrusted).toBe(true)
+    row(s, clock, PACE_RETRUST_AFTER_MS / 1000, 4.0)
     expect(s.metrics().paceDistrusted).toBe(false)
     expect(s.metrics().speedSource).toBe('pace')
+  })
+
+  it('버린 페이스가 거리와 15% 어긋난 채로는 아무리 오래 가도 되돌리지 않는다', () => {
+    const { s, clock } = started()
+    row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0, split => Math.round(split * 10))
+    expect(s.metrics().paceDistrusted).toBe(true)
+    row(s, clock, 3 * PACE_RETRUST_AFTER_MS / 1000, 4.0, split => Math.round(split * 1.15))
+    expect(s.metrics().paceDistrusted).toBe(true)
+    expect(s.metrics().speedSource).toBe('distance')
   })
 
   it('페이스도 파워도 안 주는 기기는 거리로 잰 속도를 쓰고 그렇게 표시한다', () => {
@@ -238,5 +250,46 @@ describe('페이스 보트는 화면 페이스를 따른다', () => {
     }
     row(s, clock, 6, v)
     expect(Math.abs(s.metrics().split - 135)).toBeLessThan(4)
+  })
+})
+
+describe('페이스를 못 믿는 기기와 페이스 보트', () => {
+  it('불신 판정이 나는 순간, 그때까지 엉터리 페이스로 잃은 리드를 기기 거리 기준으로 되돌린다', () => {
+    // 페이스를 0.1초 단위로 보내는 기기(10배 느리게 읽힌다)로 목표 2:15를 정확히 젓는다.
+    // 판정 전 6~10초 동안 화면 속도는 거의 0이라 페이스 보트가 30m쯤 앞서 버린다 — 판정이 나면 그 손해가 사라져야 한다.
+    const { s, clock } = started(steady, 135)
+    const v = 500 / 135
+    row(s, clock, 30, v, split => Math.round(split * 10))
+    const m = s.metrics()
+    expect(m.paceDistrusted).toBe(true)
+    expect(m.speedSource).toBe('distance')
+    expect(Math.abs(m.split - 135)).toBeLessThan(6)
+    // 실제로 목표대로 저었으니 페이스 보트는 옆에 있어야 한다 (되돌리지 않으면 −20m 아래)
+    expect(Math.abs(m.gap)).toBeLessThan(6)
+    expect(Math.abs(s.speedDistance - m.distance)).toBeLessThan(6)
+  })
+
+  it('앞선 레이스의 불신 판정을 물려받으면 첫 초부터 거리로 잰 속도를 쓴다', () => {
+    const { s, clock } = started(steady, 135)
+    s.presetPaceDistrust(true)
+    const v = 500 / 135
+    row(s, clock, 12, v, split => Math.round(split * 10))
+    const m = s.metrics()
+    expect(m.paceDistrusted).toBe(true)
+    expect(m.speedSource).toBe('distance')
+    expect(Math.abs(m.split - 135)).toBeLessThan(8)
+    // 창이 차기 전 1~2초의 손해만 남는다
+    expect(m.gap).toBeGreaterThan(-8)
+    expect(m.gap).toBeLessThan(3)
+  })
+
+  it('물려받은 불신도 페이스가 거리와 1분 동안 붙어 있으면 되돌린다', () => {
+    const { s, clock } = started(steady, 135)
+    s.presetPaceDistrust(true)
+    row(s, clock, 20, 500 / 135)
+    expect(s.metrics().paceDistrusted).toBe(true)
+    row(s, clock, PACE_RETRUST_AFTER_MS / 1000, 500 / 135)
+    expect(s.metrics().paceDistrusted).toBe(false)
+    expect(s.metrics().speedSource).toBe('pace')
   })
 })

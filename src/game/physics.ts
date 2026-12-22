@@ -95,6 +95,12 @@ export class BoatTracker {
    */
   private sinceChange = 0
 
+  /**
+   * 출발 뒤 기기가 보고한 거리 (m). 화면 거리(distance)는 이 값을 부드럽게 쫓아가므로 몇 m 늦을 수 있다.
+   * 기기가 거리를 안 주면 null.
+   */
+  get deviceTravelled(): number | null { return this.deviceDistance }
+
   /** 새 샘플 수신. 기기가 거리를 안 주면 null을 넘기면 된다. */
   onSample(deviceDistance: number | null, speed: number) {
     this.targetSpeed = speed

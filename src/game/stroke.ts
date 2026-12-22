@@ -147,10 +147,11 @@ export class StrokeEngine {
   /**
    * 외삽에 쓸 레이트. 간격 레이트가 신선하고(마지막 완료가 1.5 사이클 안) 둘 이상 쟀으면 그걸 쓴다 —
    * 기기 레이트와 35% 넘게 다르면(이중 카운트·분할 알림) 기기 레이트를 믿는다. 둘 다 없으면 null.
+   * 기기가 레이트를 아예 안 주면 견줄 값이 없으므로 첫 간격부터 쓴다 (안 그러면 아바타가 세 번째 스트로크까지 서 있는다).
    */
   private pickRate(deviceRate: number | undefined, at: number): number | null {
     const device = deviceRate !== undefined && deviceRate > 0 && deviceRate <= MAX_SPM ? deviceRate : null
-    const fresh = this.intervalSpm > 0 && this.intervals >= 2
+    const fresh = this.intervalSpm > 0 && (this.intervals >= 2 || device === null)
       && at - this.lastCatchAt <= 1.5 * 60000 / this.intervalSpm
     if (fresh && (device === null || Math.abs(this.intervalSpm - device) <= 0.35 * device + 1)) return this.intervalSpm
     return device

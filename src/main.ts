@@ -429,6 +429,7 @@ async function connectBle(scanMode: BleScanMode) {
   try {
     await src.connect(scanMode)
     source = src
+    devicePaceDistrusted = false
     $('simctl').classList.remove('on')
     $('ble-log-panel').hidden = true
     goCourseSelect()
@@ -456,6 +457,7 @@ $('btn-sim').addEventListener('click', async () => {
   const src = new MockSource()
   await src.connect()
   source = src
+  devicePaceDistrusted = false
   $('simctl').classList.add('on')
   goCourseSelect()
 })
@@ -772,6 +774,11 @@ let nextStashAt = 30
 const RACE_UPLOAD_EVERY = 300
 /** 기기 페이스를 버리고 거리로 잰 속도로 바꾼 사실을 진단 로그에 한 번만 남기기 위한 직전 값 */
 let lastPaceDistrusted = false
+/**
+ * 지금 연결된 기기의 페이스를 못 믿는다고 판정했는지 — 다음 레이스가 물려받는다 (세션은 레이스마다 새로 만들어진다).
+ * 안 물려주면 페이스가 틀린 기기는 매 레이스 처음 6~10초를 엉터리 페이스로 시작한다. 기기를 다시 연결하면 지운다.
+ */
+let devicePaceDistrusted = false
 /** 재미 요소 층에서 예외가 났을 때 세션당 한 번만 기록하고 끄기 위한 표시 */
 let arcadeErrorLogged = false
 
@@ -802,7 +809,8 @@ async function startRace() {
   hideModeToast()
   const knownHr = (hrSensor?.status === 'connected' ? lastHr : null) ?? rowerHr
   if (knownHr) session.setExternalHeartRate(knownHr.bpm, knownHr.at)
-  lastPaceDistrusted = false
+  if (devicePaceDistrusted) session.presetPaceDistrust(true)
+  lastPaceDistrusted = devicePaceDistrusted
   syncPaceButtons()
   ambience.reset(`${session.weatherSeed}:ambience`)
   void ambience.prepare()
@@ -1150,6 +1158,7 @@ function updateHud(dt: number) {
   // 레이스 중 패널이 튀어나오지 않게 info로 남긴다 (warning은 패널을 연다).
   if (m.paceDistrusted !== lastPaceDistrusted) {
     lastPaceDistrusted = m.paceDistrusted
+    devicePaceDistrusted = m.paceDistrusted
     const raw = session.lastRaw
     appendBleLog({
       at: Date.now(), level: 'info',

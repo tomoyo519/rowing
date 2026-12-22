@@ -35,6 +35,12 @@ export const START_ACCEL = 0.3
  * 하나만으로는 안 된다 — "손잡이를 잡으라"는 안내에 시험 삼아 한 번 당겨 보는 사람이 있다.
  */
 export const RECENT_STROKE_MS = 4500
+/**
+ * 출발 대기 중 기기 거리가 이만큼(m) 늘면, 다른 신호가 없어도 출발한 것으로 본다.
+ * 스트로크 수를 싣기는 하는데 올리지 않고(늘 0) 페이스도 못 믿을 값인 콘솔의 안전망 — 이게 없으면 그런 기기는 영영 출발하지 못한다.
+ * 시험 삼아 한 번 당긴 뒤 플라이휠이 관성으로 더하는 거리(대개 10m 안쪽)보다는 길어야 한다.
+ */
+export const ARMED_DISTANCE_FALLBACK = 25
 /** 출발 대기 중 이만큼(초) 아무 패킷도 없으면 안내를 바꾼다. 가만히 있을 때 조용한 콘솔이 있어 달릴 때(8초)보다 길다. */
 export const ARMED_QUIET_AFTER = 20
 /**
@@ -81,6 +87,15 @@ export const PACE_MISMATCH_RATIO = 1.6
  * 출발 가속은 창이 따라붙는 데 2~3초가 걸리므로 그보다 길어야 한다. 단위가 틀린 기기는 100% 어긋나서 금방 넘는다.
  */
 export const PACE_DISTRUST_AFTER_MS = 6000
+/**
+ * 한번 버린 페이스를 다시 믿는 조건은 훨씬 까다롭다: 평활한 기기 속도가 거리 속도와 이 배율 안에서 이만큼(ms) 이어져야 한다.
+ * 제대로 된 페이스 필드는 거리와 몇 % 안에서 붙어 다니지만, 엉뚱한 값(자리가 밀려 읽힌 경과 시간 등)은 실제 페이스 근처를
+ * 잠깐 스쳐 지나갈 뿐이다 — 느슨하게(1.6배·6초) 되돌리면 그 스치는 동안 다시 믿어 버려 한참 틀린 숫자를 보여 준다.
+ */
+export const PACE_RETRUST_RATIO = 1.1
+export const PACE_RETRUST_AFTER_MS = 60_000
+/** 다시 믿을지 볼 때 기기 속도를 평활하는 시간 상수 (ms) — 스트로크 안의 출렁임을 누른다 */
+const PACE_RETRUST_SMOOTH_MS = 1_500
 /** 창 안에서 최소 이만큼(m, m/s)은 움직였을 때만 비교한다 — 관성으로 도는 플라이휠과 정지는 비교 대상이 아니다. */
 const PACE_CHECK_MIN_METERS = 4
 const PACE_CHECK_MIN_SPEED = 1.0
@@ -221,6 +236,9 @@ export class Session {
   private paceMismatchMs = 0
   private paceAgreeMs = 0
   private lastPaceCheckAt: number | null = null
+  /** 평활한 기기 속도 (m/s) — 버린 페이스를 다시 믿을지 볼 때 쓴다 */
+  private reportedSmooth: number | null = null
+  private reportedSmoothAt: number | null = null
   private paceDistrusted = false
   private speedSource: SpeedSource = 'none'
   /** 로잉머신과 별개로 연결한 심박 센서의 마지막 값. 기기 FTMS 심박보다 우선한다. */
@@ -344,6 +362,11 @@ export class Session {
    * 페이스 대신 거리로 잰 속도를 쓴다. 다시 맞아 들어가면 같은 시간을 두고 되돌린다.
    */
   private checkPaceTrust(s: RowerSample, reported: number | null) {
+    if (reported !== null) {
+      if (this.reportedSmooth === null || this.reportedSmoothAt === null) this.reportedSmooth = reported
+      else this.reportedSmooth += (reported - this.reportedSmooth) * (1 - Math.exp(-Math.max(0, s.at - this.reportedSmoothAt) / PACE_RETRUST_SMOOTH_MS))
+      this.reportedSmoothAt = s.at
+    }
     const windowed = this.windowSpeed
     const first = this.distanceLog[0]
     const moved = first && s.totalDistance !== undefined ? s.totalDistance - first.d : 0
@@ -356,15 +379,60 @@ export class Session {
     const dt = this.lastPaceCheckAt === null ? 0 : s.at - this.lastPaceCheckAt
     this.lastPaceCheckAt = s.at
     const ratio = reported / windowed
-    if (ratio > PACE_MISMATCH_RATIO || ratio < 1 / PACE_MISMATCH_RATIO) {
-      this.paceAgreeMs = 0
-      this.paceMismatchMs += dt
-      if (!this.paceDistrusted && this.paceMismatchMs >= PACE_DISTRUST_AFTER_MS) this.paceDistrusted = true
-    } else {
-      this.paceMismatchMs = 0
-      this.paceAgreeMs += dt
-      if (this.paceDistrusted && this.paceAgreeMs >= PACE_DISTRUST_AFTER_MS) this.paceDistrusted = false
+    if (!this.paceDistrusted) {
+      if (ratio > PACE_MISMATCH_RATIO || ratio < 1 / PACE_MISMATCH_RATIO) {
+        this.paceMismatchMs += dt
+        if (this.paceMismatchMs >= PACE_DISTRUST_AFTER_MS) {
+          this.paceDistrusted = true
+          this.paceAgreeMs = 0
+          this.rebaseLeadToDeviceDistance()
+        }
+      } else {
+        this.paceMismatchMs = 0
+      }
+      return
     }
+    // 이미 버린 페이스: 평활한 값이 거리와 10% 안에서 1분 동안 붙어 있어야 다시 믿는다. 한 번이라도 벗어나면 처음부터 다시 센다
+    const smooth = (this.reportedSmooth ?? reported) / windowed
+    if (smooth <= PACE_RETRUST_RATIO && smooth >= 1 / PACE_RETRUST_RATIO) {
+      this.paceAgreeMs += dt
+      if (this.paceAgreeMs >= PACE_RETRUST_AFTER_MS) {
+        this.paceDistrusted = false
+        this.paceMismatchMs = 0
+      }
+    } else {
+      this.paceAgreeMs = 0
+    }
+  }
+
+  /**
+   * 기기 페이스를 버리기로 한 순간, 그때까지 화면 속도로 쌓은 리드를 기기 거리 기준으로 다시 맞춘다.
+   *
+   * 페이스가 틀린 기기는 판정이 나기까지(6~10초) 화면 속도가 엉터리다 — 출발 직후라면 거의 0이라
+   * 그 사이 페이스 보트가 20~30m 앞서 버리고, 그 손해가 세션 끝까지 남는다. 이런 기기는 거리가 믿을 값이므로
+   * 지금까지의 리드를 (기기 거리 − 페이스 보트가 간 거리)로 바꿔 준다. 이후에는 거리로 잰 속도를 적분하므로 이어진다.
+   */
+  private rebaseLeadToDeviceDistance() {
+    if (this.phase !== 'running') return
+    // 화면 거리는 엉터리 속도 탓에 기기 거리보다 몇 m 뒤처져 있다 — 기기가 보고한 거리를 기준으로 삼는다
+    const travelled = this.boat.deviceTravelled ?? this.boat.distance
+    const paceTravelled = this.speedDistance - this.lead
+    this.speedDistance = travelled
+    this.lead = travelled - paceTravelled
+    this.paceDistance = this.boat.distance - this.lead
+    // 화면 속도도 거리로 잰 값으로 바로 옮긴다. 관성으로 천천히 올리면 그동안(τ·Δv ≈ 5m) 또 뒤처진다
+    if (this.windowSpeed !== null) this.boat.speed = this.windowSpeed
+  }
+
+  /**
+   * 같은 기기로 앞선 레이스에서 페이스를 못 믿는다고 판정했으면 그 판정을 물려받는다.
+   * 세션은 레이스마다 새로 만들어지므로, 안 물려주면 매번 처음 6~10초를 엉터리 페이스로 시작한다.
+   * 물려받은 뒤에도 페이스가 거리와 다시 맞아 들어가면 평소 규칙대로 되돌린다.
+   */
+  presetPaceDistrust(distrusted: boolean) {
+    this.paceDistrusted = distrusted
+    this.paceMismatchMs = 0
+    this.paceAgreeMs = 0
   }
 
   /**
@@ -481,13 +549,18 @@ export class Session {
       reported !== null && reported >= START_SPEED
       && (this.lastReportedSpeed === null || reported > this.lastReportedSpeed + START_ACCEL)
     ) return true
-    if (s.strokeCount === undefined && reported === null && s.totalDistance !== undefined) {
+    if (s.totalDistance !== undefined) {
       if (this.armDistance === null || s.totalDistance < this.armDistance - 5) {
         // 콘솔이 새 운동을 시작하며 누적 거리를 0으로 되돌렸다. 옛 기준을 붙들고 있으면
         // 거리만 주는 기기는 이전 누적거리까지 다시 갈 때까지 영원히 출발하지 못한다.
         this.armDistance = s.totalDistance
+      } else {
+        const moved = s.totalDistance - this.armDistance
+        // 스트로크도 속도도 안 주는 기기: 거리가 2m 넘게 늘면 출발
+        if (s.strokeCount === undefined && reported === null && moved >= 2) return true
+        // 안전망: 스트로크 수가 올라가지 않고 속도도 못 쓰는 기기라도 이만큼 갔으면 젓고 있는 것이다
+        if (moved >= ARMED_DISTANCE_FALLBACK) return true
       }
-      else if (s.totalDistance >= this.armDistance + 2) return true
     }
     return false
   }
