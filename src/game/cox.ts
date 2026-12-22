@@ -89,6 +89,12 @@ export class Cox {
     this.random = seededRandom(`${seed}:cox`)
   }
 
+  /** 세션이 연장됐다 — '마지막 1분'·'30초'를 새 끝에서 다시 말한다 */
+  onExtend() {
+    this.saidLastMinute = false
+    this.saidLast30 = false
+  }
+
   /** 다른 음성(구간 전환·피드백)이 나가는 동안 입을 다문다 */
   hush(untilElapsed: number) {
     this.hushUntil = Math.max(this.hushUntil, untilElapsed)

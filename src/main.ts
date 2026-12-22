@@ -4,7 +4,7 @@ import {
   COURSES, PACE_TIERS, courseGroups, projectedDistance, courseRangeLabel,
   type Course, type PaceTier,
 } from './game/courses'
-import { Session, BASE_SPLIT_MIN, BASE_SPLIT_MAX, BASE_SPLIT_STEP, type Phase, type StallReason } from './game/state'
+import { Session, BASE_SPLIT_MIN, BASE_SPLIT_MAX, BASE_SPLIT_STEP, type Metrics, type Phase, type StallReason } from './game/state'
 import { HeartRateSensor } from './ble/heartRate'
 import { describeRowerData } from './ble/rowerData'
 import { buildFeedback } from './game/feedback'
@@ -39,6 +39,10 @@ import {
 } from './game/prep'
 import { PrepScreen } from './ui/prepScreen'
 import { PrepCues } from './audio/prepCues'
+import { mountNoteBox, renderJournal } from './ui/journalScreen'
+import { loadJournal } from './game/journal'
+import { loadPrepLog } from './game/prep'
+import { kstDateKey } from './game/daily'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -164,6 +168,8 @@ function envText(): string {
     line(() => `env source=${source ? (source instanceof MockSource ? 'sim' : 'ble') : 'none'} name=${source?.name ?? '-'} status=${source?.status ?? '-'} hrSensor=${hrSensor?.status ?? 'none'} rowerHr=${rowerHr?.bpm ?? '-'}`),
     line(() => `env select course=${selectedCourse.id} tier=${selectedTier.id} mode=${selectedMode} avatar=${avatarBody} prep=${prepLabel(prepPlan) || '-'}`),
     line(() => `env history=${historyCount} coins=${wallet.coins} streak=${wallet.streak} screen=${activeScreenId()} muted=${metronome.isMuted}`),
+    // 일지는 개수만 — 느낀 점의 내용은 서버로 보내지 않는다
+    line(() => `env preps=${loadPrepLog().length} journalDays=${Object.keys(loadJournal()).length}`),
   ].join('\n')
 }
 
@@ -203,7 +209,7 @@ function sessionTraceText(s: Session | null = session): string {
   const ghost = s.ghost ? (raceFriendName ? `friend:${raceFriendName}` : 'pb') : 'none'
   // d는 기기 거리, sd는 화면 속도 적분 거리 — 둘이 벌어지면 콘솔의 페이스와 거리가 서로 다른 모델이라는 뜻이다
   const head = [
-    `session course=${s.course.id} mode=${s.mode} base=${s.baseSplit}s phase=${s.phase} elapsed=${m.elapsed.toFixed(1)} remaining=${m.remaining.toFixed(0)} sim=${source instanceof MockSource}`,
+    `session course=${s.course.id} mode=${s.mode} base=${s.baseSplit}s phase=${s.phase} elapsed=${m.elapsed.toFixed(1)} remaining=${m.remaining.toFixed(0)} duration=${s.durationSec} ext=${s.extensions} sim=${source instanceof MockSource}`,
     `session dist=${m.distance.toFixed(1)} speedDist=${s.speedDistance.toFixed(1)} paceBoat=${s.paceDistance.toFixed(1)} gap=${m.gap.toFixed(1)} ghost=${ghost} ghostGap=${m.ghostGap === null ? '-' : m.ghostGap.toFixed(1)}`
       + ` split=${num(m.split)} target=${num(m.targetSplit)} avg=${num(m.avgSplit)} spm=${m.spm.toFixed(1)} hr=${m.heartRate ?? '-'}`,
     `session speedSource=${m.speedSource} paceDistrusted=${m.paceDistrusted} stalled=${m.stallReason ?? 'no'} strokes=${m.strokeCount}`
@@ -471,8 +477,9 @@ let rowerHr: { bpm: number; at: number } | null = null
 
 function syncHrRow() {
   const row = $('hr-row')
-  if (!navigator.bluetooth) { row.hidden = true; return }
+  if (!navigator.bluetooth) { row.hidden = true; $('hr-help').hidden = true; return }
   row.hidden = false
+  $('hr-help').hidden = false
   const status = hrSensor?.status ?? 'idle'
   const title = $('hr-title')
   const sub = $('hr-sub')
@@ -518,9 +525,18 @@ $('btn-hr').addEventListener('click', async () => {
   }
   const sensor = new HeartRateSensor()
   hrSensor = sensor
-  sensor.onStatus(() => { if (hrSensor === sensor) syncHrRow() })
+  let firstReading = true
+  sensor.onStatus((status, detail) => {
+    // 심박 센서(벨트·시계·Apple Watch 방송 앱)의 연결 경과도 진단 로그에 남긴다 — 화면은 건드리지 않는다
+    appendBleLog({ at: Date.now(), level: 'info', code: `hr.${status}`, message: `심박 센서 ${sensor.name || '(선택 전)'}: ${status}`, detail }, true)
+    if (hrSensor === sensor) syncHrRow()
+  })
   sensor.onReading((bpm, at) => {
     if (hrSensor !== sensor) return
+    if (firstReading) {
+      firstReading = false
+      appendBleLog({ at: Date.now(), level: 'info', code: 'hr.first', message: `심박 센서 ${sensor.name}: 첫 값 ${bpm} bpm` }, true)
+    }
     lastHr = { bpm, at }
     session?.setExternalHeartRate(bpm, at)
     if ($('screen-course').classList.contains('active')) syncHrRow()
@@ -700,6 +716,18 @@ $('btn-history').addEventListener('click', () => goHistory(() => show('screen-co
 $('btn-history-2').addEventListener('click', () => goHistory(() => show('screen-course')))
 $('btn-sum-history').addEventListener('click', () => goHistory(() => show('screen-summary')))
 
+// ── 운동 일지 ───────────────────────────────────────────────
+/** 요약 화면의 느낀 점 상자에 쓰던 글을 저장하는 함수 — 화면을 떠나기 전에 부른다 */
+let flushSummaryNote: (() => void) | null = null
+function goJournal(back: () => void) {
+  flushSummaryNote?.()
+  renderJournal(back)
+  show('screen-journal')
+}
+$('btn-journal').addEventListener('click', () => goJournal(() => show('screen-connect')))
+$('btn-journal-2').addEventListener('click', () => goJournal(() => show('screen-course')))
+$('btn-sum-journal').addEventListener('click', () => goJournal(() => show('screen-summary')))
+
 // ── 레이스 ──────────────────────────────────────────────────
 const cv = $<HTMLCanvasElement>('cv')
 let unsub: (() => void) | null = null
@@ -782,6 +810,81 @@ let devicePaceDistrusted = false
 /** 재미 요소 층에서 예외가 났을 때 세션당 한 번만 기록하고 끄기 위한 표시 */
 let arcadeErrorLogged = false
 
+// ── "10분 더 타실래요?" ─────────────────────────────────────
+// 코스를 다 타면 바로 요약으로 넘기지 않고 묻는다. 묻는 동안에도 세션은 계속 달린다 — 사용자는 아직 젓고 있다.
+// 완주 순간의 지표를 따로 잡아 두므로(baseSnapshot) 코스 기록·개인 최고·고스트 비교는 연장과 섞이지 않는다.
+/** 한 번에 늘리는 시간 (초) */
+const EXTEND_SEC = 600
+/** 물어보고 기다리는 시간 (ms). 답이 없으면 끝낸다 — 자리를 떴을 수 있다 */
+const EXTEND_PROMPT_MS = 20_000
+/** 연장할 수 있는 횟수. 강둑을 그만큼(20분)만 더 깔아 둔다 (world.ts maxStation) */
+const EXTEND_MAX = 2
+/** 코스를 완주한 순간의 지표와 그때까지의 궤적 길이 */
+let baseSnapshot: { m: Metrics; trackLength: number } | null = null
+/** 질문이 떠 있으면 닫힐 시각 (performance.now 기준 ms). 떠 있지 않으면 null */
+let extendDeadline: number | null = null
+
+function openExtendPrompt() {
+  if (!session) return
+  const minutes = Math.round(session.durationSec / 60)
+  // 처음 끝에 닿았을 때만 코스 완주로 잡는다. 연장을 마친 뒤 다시 물을 때는 그대로 둔다
+  if (!baseSnapshot) {
+    baseSnapshot = { m: session.metrics(), trackLength: session.track.length }
+    cues.finish()
+  } else {
+    coxVoice.sfx('good')
+  }
+  $('extend-title').textContent = session.extensions === 0 ? `${minutes}분 완주!` : `${minutes}분째 — 연장 완료!`
+  $('extend-sub').textContent = `${EXTEND_SEC / 60}분 더 타실래요?`
+  $('extend-prompt').hidden = false
+  extendDeadline = performance.now() + EXTEND_PROMPT_MS
+  // 막대가 20초에 걸쳐 줄어든다
+  const bar = $('extend-bar')
+  bar.style.transition = 'none'
+  bar.style.transform = 'scaleX(1)'
+  void bar.offsetWidth
+  bar.style.transition = `transform ${EXTEND_PROMPT_MS}ms linear`
+  bar.style.transform = 'scaleX(0)'
+}
+
+function closeExtendPrompt() {
+  extendDeadline = null
+  $('extend-prompt').hidden = true
+}
+
+/** 매 프레임: 질문을 띄우고, 남은 시간을 쓰고, 시간이 다 되면 끝낸다 */
+function tickExtendPrompt(now: number) {
+  if (!session) return
+  if (session.reachedEnd && extendDeadline === null) openExtendPrompt()
+  if (extendDeadline === null) return
+  const left = Math.max(0, Math.ceil((extendDeadline - now) / 1000))
+  const hint = `누르지 않으면 ${left}초 뒤 끝납니다 · 완주 기록은 그대로 남아요`
+  if ($('extend-hint').textContent !== hint) $('extend-hint').textContent = hint
+  if (now >= extendDeadline) {
+    closeExtendPrompt()
+    session.finish()
+  }
+}
+
+$('extend-yes').addEventListener('click', () => {
+  if (!session || extendDeadline === null) return
+  closeExtendPrompt()
+  session.extend(EXTEND_SEC)
+  // 더는 연장할 수 없으면 다음 끝에서는 묻지 않고 끝낸다
+  if (session.extensions >= EXTEND_MAX) session.holdAtEnd = false
+  raceTotal = session.projectedTotal()
+  hud.setDuration(session.durationSec)
+  hud.setTotal(raceTotal)
+  arcade.extend(session)
+  showModeToast(`${EXTEND_SEC / 60}분 더!`, '완주 기록은 저장됐어요 · 여기부터는 보너스', 'win')
+  coxVoice.sfx('good')
+})
+$('extend-no').addEventListener('click', () => {
+  if (!session || extendDeadline === null) return
+  closeExtendPrompt()
+  session.finish()
+})
+
 window.addEventListener('resize', () => { view?.resize(); if (view) hud.resize() })
 window.addEventListener('orientationchange', () => setTimeout(() => { view?.resize(); if (view) hud.resize() }, 150))
 
@@ -805,6 +908,10 @@ async function startRace() {
   nextRaceUploadAt = 90
   nextStashAt = 30
   raceFriendName = friend?.name ?? null
+  // 끝에 닿으면 "10분 더 타실래요?"를 묻는다 (tickExtendPrompt)
+  session.holdAtEnd = true
+  baseSnapshot = null
+  closeExtendPrompt()
   arcadeErrorLogged = false
   hideModeToast()
   const knownHr = (hrSensor?.status === 'connected' ? lastHr : null) ?? rowerHr
@@ -1030,8 +1137,11 @@ function frame(now: number) {
       }
     }
     checkFeedback()
+    tickExtendPrompt(now)
     if (session.phase === 'finished') {
-      if (session.metrics().progress >= 0.999) cues.finish()
+      // 완주 소리는 끝에 닿았을 때(질문을 띄울 때) 이미 났다. 연장을 끝까지 탔으면 한 번 더 울린다
+      if (!baseSnapshot) { if (session.metrics().progress >= 0.999) cues.finish() }
+      else if (session.extensions > 0 && session.metrics().progress >= 0.999) coxVoice.sfx('good')
       showSummary()
     }
   }
@@ -1048,7 +1158,7 @@ function checkFeedback() {
   lastCheckpoint = due
 
   // 코스가 곧 끝나면 건너뛴다
-  if (session.course.durationSec - elapsed < MIN_TAIL) return
+  if (session.durationSec - elapsed < MIN_TAIL) return
 
   const w = session.windowStats(due - CHECKPOINT, due)
   if (!w) return
@@ -1214,8 +1324,19 @@ function showSummary() {
   metronome.stop()
   ambience.stop()
   sharkScore.stop()
-  const m = session.metrics()
+  closeExtendPrompt()
+  // 코스를 완주했으면 그 순간의 지표가 기록·비교의 기준이다. 그 뒤에 더 탄 만큼(연장)은 따로 남긴다
+  const final = session.metrics()
+  const base = baseSnapshot
+  baseSnapshot = null
+  const m = base ? base.m : final
   const s = session
+  /** 연장해서 30초 넘게 더 탔을 때만 '연장'으로 친다 — 질문에 답하느라 흐른 몇 초는 버린다 */
+  const extra = base && s.extensions > 0 && final.elapsed - m.elapsed >= 30
+    ? { seconds: Math.round(final.elapsed - m.elapsed), distance: Math.max(0, final.distance - m.distance) }
+    : null
+  /** 코스 구간의 궤적 (연장분 제외) */
+  const baseTrack = base ? s.track.slice(0, base.trackLength) : s.track
   session = null
   unsub?.(); unsub = null
   unsubStatus?.(); unsubStatus = null
@@ -1227,7 +1348,7 @@ function showSummary() {
   hud.hideBoatTags()
   releaseWakeLock()
 
-  const completed = m.progress >= 0.999
+  const completed = base !== null || m.progress >= 0.999
   // 코인을 지갑에 넣고 요약 재료를 받는다. 레이스 화면의 레일은 치운다
   const arc = arcade.finish(s, completed)
   arcade.stop()
@@ -1282,11 +1403,15 @@ function showSummary() {
     lines.push('이 코스 첫 완주예요. 다음부터는 오늘의 내가 옆 레인에서 함께 달려요.')
   }
   $('screen-summary').classList.toggle('pb', newRecord)
+
+  if (extra) {
+    lines.push(`이어서 <b>${Math.round(extra.seconds / 60)}분</b> 더 저어 <b>${(extra.distance / 1000).toFixed(2)}km</b>를 보탰어요. 끝나고도 더 탄 날이에요.`)
+  }
   $('sum-verdict').innerHTML = lines.join('<br>')
 
-  const n = s.track.length
-  const avgSpm = n ? s.track.reduce((a, x) => a + x.spm, 0) / n : 0
-  const avgPow = n ? s.track.reduce((a, x) => a + x.power, 0) / n : 0
+  const n = baseTrack.length
+  const avgSpm = n ? baseTrack.reduce((a, x) => a + x.spm, 0) / n : 0
+  const avgPow = n ? baseTrack.reduce((a, x) => a + x.power, 0) / n : 0
 
   // 아주 짧게 끝난 세션은 기록으로 남기지 않는다 (실수로 시작한 경우)
   let savedRecord: SessionRecord | null = null
@@ -1308,8 +1433,9 @@ function showSummary() {
       strokeCount: m.strokeCount,
       gap: m.gap,
       completed,
-      curve: thinCurve(s.track),
+      curve: thinCurve(baseTrack),
     }
+    if (extra) rec.extra = extra
     if (s.mode !== 'classic') {
       rec.mode = s.mode
       rec.modeScore = m.shark ? m.shark.caught : m.rival ? m.rival.passed : 0
@@ -1324,8 +1450,10 @@ function showSummary() {
   pendingPrep = null
 
   // 거리는 한 번만 크게 — 나머지는 타일. 비교는 칩으로 (글리프 + 글자, 색만으로 뜻을 나르지 않는다)
-  $('sum-dist').textContent = (m.distance / 1000).toFixed(2)
+  // 큰 숫자는 오늘 저은 전부(연장 포함). 코스 기록과 연장을 아래에 나눠 적는다
+  $('sum-dist').textContent = ((m.distance + (extra?.distance ?? 0)) / 1000).toFixed(2)
   $('sum-course').textContent = `${s.course.name} · ${s.course.venue.location}${s.mode !== 'classic' ? ` · ${gameModeById(s.mode).label}` : ''}`
+    + (extra ? ` · 코스 ${(m.distance / 1000).toFixed(2)} km + 연장 ${(extra.distance / 1000).toFixed(2)} km` : '')
   const chips = m.shark
     ? [
       `<span class="delta ${m.shark.caught === 0 ? 'good' : 'bad'}"><i>${m.shark.caught === 0 ? '●' : '▼'}</i><b class="num">${m.shark.caught}회</b><span>상어에게 잡힘</span></span>`,
@@ -1341,11 +1469,12 @@ function showSummary() {
   if (prevBest && completed) chips.push(deltaChipHtml(m.distance - prevBest.distance, 'm', '내 최고 대비'))
   if (friendName && s.ghost && completed) chips.push(deltaChipHtml(m.distance - s.ghost.record.distance, 'm', `친구 ${friendName} 대비`))
   if (prepDone) chips.push(`<span class="delta flat"><i>●</i><b>${prepDone.label}</b><span>로잉 전 운동 · ${formatClock(prepDone.seconds)}</span></span>`)
+  if (extra) chips.push(`<span class="delta good"><i>▲</i><b class="num">+${Math.round(extra.seconds / 60)}분</b><span>연장 · ${(extra.distance / 1000).toFixed(2)} km</span></span>`)
   $('sum-chips').innerHTML = chips.join('')
 
   const avgSpeed = m.elapsed > 0 ? (m.distance / m.elapsed) * 3.6 : 0
   const cells: [string, string][] = [
-    ['시간', formatClock(m.elapsed)],
+    ['시간', extra ? `${formatClock(final.elapsed)}<span>연장 포함</span>` : formatClock(m.elapsed)],
     ['평균 스플릿', `${formatSplit(m.avgSplit)}<span>/500m</span>`],
     ['평균 속도', `${avgSpeed.toFixed(1)}<span>km/h</span>`],
     ['평균 SPM', avgSpm.toFixed(1)],
@@ -1360,16 +1489,19 @@ function showSummary() {
   void uploadBleLog(completed ? 'finished' : 'quit', true, s)
   // 코인 내역·콤보·체크포인트·순위표 올리기·친구 고스트 링크
   renderArcadeSummary($('sum-arcade'), arc, { record: savedRecord, completed, build: BUILD })
+  // 오늘의 느낀 점 — 일지와 같은 곳에 저장된다
+  flushSummaryNote = mountNoteBox($('sum-notebox'), kstDateKey())
   show('screen-summary')
   // 차트는 폭을 재서 그리므로 화면이 보인 뒤에 그린다
+  // 차트는 연장분까지 그린다 — 코스 길이 뒤로 이어진다
   const curve = thinCurve(s.track, 30)
   requestAnimationFrame(() => renderSplitChart($('sum-chart'), {
-    id: 'sum', curve, baseSplit: s.baseSplit, course: s.course, durationSec: s.course.durationSec,
+    id: 'sum', curve, baseSplit: s.baseSplit, course: s.course, durationSec: extra ? s.durationSec : s.course.durationSec,
   }))
 }
 
 
-$('btn-again').addEventListener('click', () => goCourseSelect())
+$('btn-again').addEventListener('click', () => { flushSummaryNote?.(); goCourseSelect() })
 
 // ── 화면 꺼짐 방지 ──────────────────────────────────────────
 async function requestWakeLock() {

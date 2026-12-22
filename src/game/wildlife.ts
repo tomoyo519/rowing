@@ -45,7 +45,7 @@ export class SwanCrossing {
   private deadline = 0
   private active = false
 
-  constructor(seed: string, private readonly durationSec: number) {
+  constructor(seed: string, private durationSec: number) {
     const random = seededRandom(`${seed}:swans`)
     this.random = random
     this.nextAt = range(random, SWAN_FIRST_MIN, SWAN_FIRST_MAX)
@@ -53,6 +53,9 @@ export class SwanCrossing {
   private readonly random: () => number
 
   get isActive() { return this.active }
+
+  /** 세션이 연장됐다 — 늘어난 끝을 기준으로 다시 나올 수 있다 */
+  setDuration(durationSec: number) { this.durationSec = durationSec }
 
   update(elapsed: number, distance: number, speed: number, blocked = false): SwanEvent[] {
     const events: SwanEvent[] = []

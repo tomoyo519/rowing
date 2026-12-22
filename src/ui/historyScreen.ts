@@ -128,6 +128,7 @@ function row(r: SessionRecord, isPb: boolean): string {
         ${r.coins !== undefined ? `<span>코인 <b>+${r.coins}</b></span>` : ''}
         ${r.comboBest !== undefined && r.comboBest > 0 ? `<span>최장 콤보 <b>${r.comboBest}</b></span>` : ''}
         ${r.prep ? `<span>로잉 전 <b>${escapeHtml(r.prep.label)}</b> (${formatClock(r.prep.seconds)})</span>` : ''}
+        ${r.extra ? `<span>연장 <b>+${Math.round(r.extra.seconds / 60)}분</b> ${(r.extra.distance / 1000).toFixed(2)} km</span>` : ''}
       </div>
       <div class="hrow-actions">
         <button class="link-btn" data-id="${escapeHtml(r.id)}">이 기록 삭제</button>

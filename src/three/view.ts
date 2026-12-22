@@ -672,7 +672,8 @@ export class View {
   private tagPoint(group: THREE.Object3D): TagPoint | null {
     if (!group.visible) return null
     _tag.set(group.position.x, TAG_HEIGHT, group.position.z).project(this.camera)
-    if (_tag.z < -1 || _tag.z > 1 || Math.abs(_tag.x) > 1 || Math.abs(_tag.y) > 1) return null
+    // 좌우는 화면 밖 15%까지 봐준다 — 로어 머리는 막 벗어났어도 선체와 노는 아직 화면에 걸쳐 있다 (이름표는 hud가 안쪽으로 민다)
+    if (_tag.z < -1 || _tag.z > 1 || Math.abs(_tag.x) > 1.15 || Math.abs(_tag.y) > 1) return null
     const c = this.renderer.domElement
     const x = (_tag.x * 0.5 + 0.5) * (c.clientWidth || 1)
     const y = (1 - (_tag.y * 0.5 + 0.5)) * (c.clientHeight || 1)

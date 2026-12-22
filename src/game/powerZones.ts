@@ -88,7 +88,15 @@ export class PowerZoneTracker {
   private paceMeters = 0
   private lastElapsed: number | null = null
 
-  constructor(readonly zones: readonly PowerZone[]) {}
+  constructor(public zones: readonly PowerZone[]) {}
+
+  /**
+   * 세션이 연장되면 늘어난 길이로 다시 만든 구간 목록으로 바꾼다. 같은 seed로 만들면 앞부분은 똑같고 뒤에 구간이 더 붙으므로
+   * 지금까지의 진행(next)은 그대로 이어진다.
+   */
+  replaceZones(zones: readonly PowerZone[]) {
+    this.zones = zones
+  }
 
   /**
    * @param elapsed     세션 시계 (초)

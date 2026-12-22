@@ -1672,7 +1672,8 @@ export class World {
         '#include <map_fragment>\n diffuseColor.a *= smoothstep(0.0, 0.5, vMapUv.y) * (1.0 - smoothstep(0.75, 1.0, vMapUv.y));',
       )
     }
-    const maxStation = course.durationSec * 8 + 1_000
+    // "10분 더"를 두 번까지 고를 수 있으므로 강둑은 그만큼(20분) 더 깔아 둔다 — 모자라면 연장 중에 강둑이 끊긴다
+    const maxStation = (course.durationSec + 1_200) * 8 + 1_000
     for (const side of [1, -1] as const) {
       const bank = createBankRibbon(this.path, side, maxStation, this.bankMaterial)
       bank.name = 'scenery:bank'

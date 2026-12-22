@@ -45,6 +45,11 @@ export interface SessionRecord {
   comboBest?: number
   /** 이 로잉 직전에 한 준비 운동 (스쿼트·코어). 없으면 하지 않았다 */
   prep?: { label: string; seconds: number; squats: number }
+  /**
+   * 코스를 완주한 뒤 이어서 더 탄 만큼 ("10분 더"). 위의 distance·elapsed·avgSplit·curve는 코스 완주 시점의 값 그대로라
+   * 개인 최고·고스트 비교가 연장과 섞이지 않는다.
+   */
+  extra?: { seconds: number; distance: number }
 }
 
 /** 기록 행에 붙이는 모드 꼬리표. 클래식이면 빈 문자열 */
@@ -93,12 +98,20 @@ export function personalBest(courseId: string, history = loadHistory()): Session
   return done.reduce((a, b) => (b.distance > a.distance ? b : a))
 }
 
-/** 전체 요약 — 히스토리 화면 상단 */
+/** 연장("10분 더")까지 합친 거리 (m)·시간 (초) */
+export function totalDistance(r: Pick<SessionRecord, 'distance' | 'extra'>): number {
+  return r.distance + (r.extra?.distance ?? 0)
+}
+export function totalSeconds(r: Pick<SessionRecord, 'elapsed' | 'extra'>): number {
+  return r.elapsed + (r.extra?.seconds ?? 0)
+}
+
+/** 전체 요약 — 히스토리 화면 상단. 연장한 만큼도 센다 */
 export function totals(history = loadHistory()) {
   return {
     sessions: history.length,
-    distance: history.reduce((a, r) => a + r.distance, 0),
-    seconds: history.reduce((a, r) => a + r.elapsed, 0),
+    distance: history.reduce((a, r) => a + totalDistance(r), 0),
+    seconds: history.reduce((a, r) => a + totalSeconds(r), 0),
     strokes: history.reduce((a, r) => a + r.strokeCount, 0),
   }
 }

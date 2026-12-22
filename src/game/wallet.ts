@@ -56,6 +56,8 @@ export const COIN_RULES = {
   swans: 15,
   hrBoost: 20,
   combo: { 10: 5, 25: 10, 50: 20, 100: 50, 200: 100 } as Record<number, number>,
+  /** 코스를 완주한 뒤 이어서 탄 10분마다 */
+  extension: 15,
   /** 오늘의 도전을 완주하면 총액에 곱한다 */
   dailyMult: 1.5,
   /** 연속 출석 보너스: (연속일 − 1) × 10, 최대 50 */

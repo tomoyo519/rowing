@@ -184,6 +184,17 @@ export class Session {
 
   paceDistance = 0
   elapsed = 0
+  /** 이 세션의 길이 (초). 코스 길이에서 시작하고 "10분 더"를 고르면 늘어난다 */
+  durationSec: number
+  /** 연장한 횟수 */
+  extensions = 0
+  /**
+   * true면 끝에 닿아도 스스로 끝내지 않고 reachedEnd만 세운 채 계속 달린다 — 바깥(main.ts)이 "더 타실래요?"를 묻고
+   * extend()나 finish()를 부른다. 묻는 동안에도 사용자는 젓고 있으므로 시계·보트는 멈추지 않는다.
+   */
+  holdAtEnd = false
+  /** 끝에 닿아 바깥의 결정을 기다리는 중 */
+  reachedEnd = false
 
   private lastPower = 0
   private lastSample: RowerSample | null = null
@@ -265,6 +276,7 @@ export class Session {
     /** 플레이 모드. 기본은 페이스 보트만 있는 클래식 */
     readonly mode: GameModeId = 'classic',
   ) {
+    this.durationSec = course.durationSec
     this.weatherSeed = weatherSeed ?? `${course.id}:${Date.now()}:${Math.random()}`
     // 상어의 덮치는 시각과 라이벌의 버릇은 날씨 seed에서 나온다 — 같은 seed면 같은 레이스가 재현된다
     this.shark = mode === 'shark' ? new SharkChase(this.weatherSeed) : null
@@ -274,6 +286,9 @@ export class Session {
   start() {
     this.phase = 'running'
     this.elapsed = 0
+    this.durationSec = this.course.durationSec
+    this.extensions = 0
+    this.reachedEnd = false
     this.paceDistance = 0
     this.lastPower = 0
     this.startStrokeCount = null
@@ -321,9 +336,9 @@ export class Session {
    * 출발 전엔 코스 선택 화면의 예상 거리와 같다. 목표 페이스를 바꾸면 결승선이 여기로 옮겨진다.
    */
   projectedTotal(): number {
-    const left = Math.max(0, this.course.durationSec - this.elapsed)
+    const left = Math.max(0, this.durationSec - this.elapsed)
     if (left <= 0) return this.paceDistance
-    const mean = meanIntensityBetween(this.course.profile, this.elapsed, this.course.durationSec)
+    const mean = meanIntensityBetween(this.course.profile, this.elapsed, this.durationSec)
     return this.paceDistance + splitToSpeed(this.baseSplit) * mean * left
   }
 
@@ -765,7 +780,21 @@ export class Session {
       })
     }
 
-    if (this.elapsed >= this.course.durationSec) this.finish()
+    if (this.elapsed >= this.durationSec) {
+      if (this.holdAtEnd) this.reachedEnd = true
+      else this.finish()
+    }
+  }
+
+  /**
+   * 세션을 sec초 늘린다 ("10분 더"). 구간 강도는 코스 프로파일이 그대로 이어진다
+   * (스테디는 그대로, 인터벌은 패턴이 반복되고, 빌드는 마지막 강도를 유지한다).
+   */
+  extend(sec: number) {
+    if (this.phase === 'finished' || !(sec > 0)) return
+    this.durationSec += sec
+    this.extensions++
+    this.reachedEnd = false
   }
 
   /** 진단 로그용: 받은 샘플 수, 평균 주기(Hz), 필드별 횟수 */
@@ -817,12 +846,12 @@ export class Session {
     const intensity = this.intensity
     const ghostDistance = this.ghost ? this.ghost.distanceAt(this.elapsed) : null
     const step = stepAt(this.course.profile, this.elapsed)
-    const nextStep = nextStepAt(this.course.profile, this.elapsed, this.course.durationSec)
+    const nextStep = nextStepAt(this.course.profile, this.elapsed, this.durationSec)
     return {
       distance: d,
       speed: this.boat.speed,
       elapsed: this.elapsed,
-      remaining: Math.max(0, this.course.durationSec - this.elapsed),
+      remaining: Math.max(0, this.durationSec - this.elapsed),
       split,
       avgSplit,
       spm: this.stroke.spm,
@@ -832,7 +861,7 @@ export class Session {
       calories: this.lastSample?.totalEnergy,
       gap: d - this.paceDistance,
       paceSpeed: this.paceSpeed,
-      progress: Math.min(1, this.elapsed / this.course.durationSec),
+      progress: Math.min(1, this.elapsed / this.durationSec),
       targetSplit: this.baseSplit / intensity,
       step,
       nextStep,

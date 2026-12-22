@@ -153,6 +153,14 @@ export class RaceHud {
     this.renderLegend()
   }
 
+  /** 세션이 연장됐다 — 코스 띠를 늘어난 길이로 다시 그린다 (강도 프로파일은 그대로 이어진다) */
+  setDuration(durationSec: number) {
+    if (!this.course || this.course.durationSec === durationSec) return
+    this.course = { ...this.course, durationSec }
+    this.renderProfile()
+    this.lastMiniMapAt = -1
+  }
+
   /** 코스 띠에 파워 구간을 그린다. 레이스 시작 뒤 arcade.ts가 부른다 */
   setStripMarkers(markers: readonly StripMarker[]) {
     this.stripMarkers = markers

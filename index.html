@@ -273,6 +273,11 @@
     background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
   }
   .hr-btn:disabled { opacity: .5; }
+  .hr-help { max-width: 560px; margin: -18px 0 28px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .hr-help summary { cursor: pointer; padding: 6px 2px; color: var(--accent-2); font-weight: 600; }
+  .hr-help p { margin: 6px 0; }
+  .hr-help ol { margin: 4px 0; padding-left: 20px; }
+  .hr-help b { color: var(--text); }
 
   /* ── 레이스 ── */
   #screen-race::after {
@@ -576,6 +581,23 @@
   .fb-bar { height: 3px; background: rgba(255,255,255,.1); margin: 0 -22px; }
   .fb-bar i { display: block; height: 100%; background: var(--tone); opacity: .65; width: 100%; }
 
+  /* ── 10분 더 타실래요? ── 완주 순간 가운데 위에 뜬다. 한 손을 떼고 누를 수 있게 버튼이 크다. 3D 위라 블러는 쓰지 않는다 */
+  .extend { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-start; justify-content: center; pointer-events: none; padding: calc(var(--safe-t) + 128px) 20px 20px; }
+  .extend[hidden] { display: none; }
+  .extend-card {
+    pointer-events: auto; width: min(520px, 100%); padding: 20px 22px 14px; border-radius: 20px; text-align: center;
+    background: rgba(13,22,32,.95); border: 1px solid rgba(75,198,122,.5); border-top: 4px solid var(--st-ahead);
+    box-shadow: 0 24px 70px rgba(0,0,0,.55); animation: fb-in .3s cubic-bezier(.2,.9,.3,1);
+  }
+  .extend-title { font-size: 26px; font-weight: 800; letter-spacing: -.02em; color: var(--st-ahead-ink); }
+  .extend-sub { font-size: 19px; font-weight: 700; margin: 4px 0 14px; }
+  .extend-btns { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; }
+  .extend-btns .btn { padding: 20px 12px; font-size: 18px; }
+  .extend-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.1); overflow: hidden; margin: 14px 0 7px; }
+  .extend-bar i { display: block; height: 100%; background: var(--st-ahead); transform-origin: left; }
+  .extend-hint { font-size: 12px; color: var(--muted); min-height: 16px; }
+  @media (orientation: landscape) { .hud.split ~ .extend { padding-left: 50%; } }
+
   /* ── 연결 끊김 배너 ── */
   .linkbar {
     position: absolute; left: 50%; transform: translateX(-50%);
@@ -786,6 +808,64 @@
     .prep-num { font-size: min(20vh, 30vw); }
     .prep-run, .prep-done { gap: 8px; padding-top: calc(var(--safe-t) + 10px); padding-bottom: calc(var(--safe-b) + 10px); }
   }
+
+  /* ── 운동 일지 (src/ui/journalScreen.ts) ── 달력 + 고른 날의 운동과 느낀 점 */
+  #screen-journal .pad { overflow-y: auto; -webkit-overflow-scrolling: touch; max-width: 760px; margin: 0 auto; width: 100%; }
+  .jr-nav { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .jr-nav b { font-size: 18px; min-width: 120px; text-align: center; font-family: var(--num); }
+  .jr-nav .icon-btn { background: var(--panel); border: 1px solid var(--line); }
+  .jr-nav .icon-btn:disabled { opacity: .35; }
+  .jr-nav .link-btn { margin-left: auto; color: var(--accent-2); }
+  /* minmax(0, 1fr): 칸의 최소 폭이 열을 밀어내 일곱째 열이 잘리지 않게 한다 */
+  .jr-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+  .jr-wd { text-align: center; font-size: 11px; color: var(--muted); font-weight: 700; padding: 2px 0 4px; }
+  .jr-cell {
+    aspect-ratio: 1.3; min-width: 0; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--muted);
+  }
+  /* 그 달이 아닌 칸. (.empty는 기록 화면의 빈 상태가 이미 쓰는 이름이라 쓰지 않는다) */
+  .jr-cell.jr-blank { background: none; border: none; }
+  .jr-cell b { font-size: 15px; font-weight: 700; font-family: var(--num); }
+  .jr-cell.active { color: var(--text); background: var(--panel-2); border-color: rgba(53,194,165,.45); }
+  .jr-cell.today b { color: var(--accent); }
+  .jr-cell.sel { border-color: var(--accent-2); box-shadow: 0 0 0 3px rgba(53,194,165,.2); color: var(--text); }
+  .jr-cell:disabled { opacity: .3; }
+  .jr-dots { display: flex; gap: 3px; height: 6px; }
+  /* 클래스 이름에 d-를 붙인다 — .note·.row는 다른 곳에서 이미 쓰는 이름이다 */
+  .jr-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-2); flex: none; }
+  .jr-dots i.d-prep { background: var(--gold); }
+  /* 느낀 점은 색이 아니라 모양(빈 고리)으로도 구분한다 */
+  .jr-dots i.d-note { background: none; border: 1.5px solid #fff; }
+  .jr-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11.5px; color: var(--muted); margin-bottom: 18px; }
+  .jr-legend .jr-dots { display: inline-flex; vertical-align: middle; margin-right: 5px; }
+  .jr-day { padding: 16px 17px; margin-bottom: 22px; display: grid; gap: 12px; }
+  .jr-day-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  .jr-day-head b { font-size: 18px; }
+  .jr-day-head span { font-size: 13px; color: var(--muted); }
+  .jr-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+  .jr-items[hidden] { display: none; }
+  .jr-items li { display: grid; grid-template-columns: 46px 1fr auto; gap: 10px; align-items: baseline; font-size: 13.5px; color: var(--muted); }
+  .jr-items time { font-size: 11.5px; font-family: var(--num); font-variant-numeric: tabular-nums; }
+  .jr-items b { color: var(--text); font-weight: 700; margin-right: 4px; }
+  .jr-items em { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.07); margin-left: 4px; }
+  .jr-items .link-btn { padding: 0; font-size: 12px; }
+  .jr-add { display: flex; gap: 8px; }
+  .jr-add input, .jr-note {
+    font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 12px; -webkit-user-select: text; user-select: text;
+  }
+  .jr-add input { flex: 1; min-width: 0; }
+  .jr-add input:focus, .jr-note:focus { outline: none; border-color: var(--accent-2); }
+  .jr-notebox { display: grid; gap: 9px; }
+  .jr-feel { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .jr-feel-k { font-size: 13px; color: var(--muted); font-weight: 600; margin-right: 4px; }
+  .jr-feel-chip { padding: 8px 13px; font-size: 13px; }
+  .jr-note { width: 100%; min-height: 104px; line-height: 1.6; resize: vertical; font-size: 15px; }
+  .jr-saved { font-size: 11.5px; color: var(--muted); min-height: 15px; }
+  /* 요약 화면의 '오늘의 느낀 점' */
+  .sum-journal { padding: 14px 16px 10px; margin: 0 0 18px; display: grid; gap: 10px; }
+  .sum-journal .ttl { font-size: 12px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+  .sum-journal .ttl .link-btn { color: var(--accent-2); padding: 0; }
 
   /* ── 기록 ── */
   #screen-history .pad { overflow-y: auto; -webkit-overflow-scrolling: touch; max-width: 760px; margin: 0 auto; width: 100%; }
@@ -1034,6 +1114,8 @@
     <button id="btn-sim" class="btn ghost">시뮬레이터로 둘러보기</button>
     <div style="height:12px"></div>
     <button id="btn-history" class="btn ghost">기록 보기</button>
+    <div style="height:12px"></div>
+    <button id="btn-journal" class="btn ghost">운동 일지</button>
     <div id="connect-err" class="err"></div>
     <div class="note" id="connect-note"></div>
   </div>
@@ -1057,6 +1139,17 @@
       <div class="hr-text"><b id="hr-title">심박 센서</b><span id="hr-sub">로잉머신이 심박을 보내지 않으면 심박 벨트나 시계를 따로 연결하세요</span></div>
       <button class="hr-btn" id="btn-hr" type="button">연결</button>
     </div>
+    <!-- Apple Watch는 심박을 Bluetooth로 직접 내보내지 않는다 — 방송 앱을 거치면 위의 '연결' 목록에 표준 심박 센서로 뜬다 -->
+    <details class="hr-help" id="hr-help" hidden>
+      <summary>Apple Watch 심박을 쓰려면</summary>
+      <p>Apple Watch는 심박을 Bluetooth 심박 센서로 직접 내보내지 않습니다. 워치의 심박을 표준 심박 센서로 방송해 주는 앱을 거치면 이 앱이 받을 수 있습니다.</p>
+      <ol>
+        <li>iPhone App Store에서 심박 방송 앱을 설치합니다 — <b>heart rate broadcast</b>로 검색 (예: HeartCast, ECHO, BlueHeart).</li>
+        <li>Apple Watch에서 그 앱을 열고 운동(방송)을 시작합니다. iPhone을 거쳐 방송하는 앱은 iPhone도 가까이 둡니다.</li>
+        <li>위의 <b>연결</b>을 누르고 목록에서 그 앱이나 iPhone 이름을 고릅니다.</li>
+      </ol>
+      <p>연결되면 레이스 화면의 심박 칸과 심박 존 게이지가 켜지고, 다음부터는 워치에서 방송만 켜고 <b>연결</b>을 누르면 됩니다.</p>
+    </details>
 
 
     <!-- 로잉 전 운동: 고르면 시작을 눌렀을 때 운동 안내가 먼저 나온다 (main.ts renderPrepPick → ui/prepScreen.ts) -->
@@ -1084,6 +1177,7 @@
     <div class="cta-inner">
       <button id="btn-start" class="btn">시작</button>
       <button id="btn-history-2" class="btn ghost">기록</button>
+      <button id="btn-journal-2" class="btn ghost">일지</button>
       <button id="btn-back" class="btn ghost">연결 화면으로</button>
     </div>
   </div>
@@ -1127,6 +1221,36 @@
     <button class="btn" id="prep-go" type="button">로잉 시작</button>
     <button class="btn ghost" id="prep-end" type="button">로잉 없이 끝내기</button>
     <div class="prep-done-tip">로잉머신에 앉아 발을 묶고 손잡이를 잡은 뒤 누르세요. 카운트다운이 끝나고 노를 저으면 출발합니다.</div>
+  </div>
+</section>
+
+<!-- ───────── 운동 일지 ───────── -->
+<section id="screen-journal" class="screen">
+  <div class="pad">
+    <h1>운동 일지</h1>
+    <p class="sub" id="jr-month-sum">날마다 한 운동과 느낀 점이 여기에 쌓입니다.</p>
+    <div class="jr-nav">
+      <button class="icon-btn" id="jr-prev" type="button" aria-label="이전 달">◀</button>
+      <b id="jr-month"></b>
+      <button class="icon-btn" id="jr-next" type="button" aria-label="다음 달">▶</button>
+      <button class="link-btn" id="jr-today" type="button">오늘</button>
+    </div>
+    <div class="jr-cal" id="jr-cal" role="grid" aria-label="달력"></div>
+    <div class="jr-legend" aria-hidden="true">
+      <span><span class="jr-dots"><i class="d-row"></i></span>로잉</span>
+      <span><span class="jr-dots"><i class="d-prep"></i></span>로잉 전 운동·직접 추가</span>
+      <span><span class="jr-dots"><i class="d-note"></i></span>느낀 점</span>
+    </div>
+    <div class="card jr-day">
+      <div class="jr-day-head"><b id="jr-day-title"></b><span id="jr-day-totals"></span></div>
+      <ul class="jr-items" id="jr-items"></ul>
+      <div class="jr-add">
+        <input id="jr-extra" type="text" maxlength="60" placeholder="앱 밖에서 한 운동을 적어 두세요 (예: 달리기 3km)" autocomplete="off" aria-label="앱 밖에서 한 운동">
+        <button class="hr-btn" id="jr-extra-add" type="button">추가</button>
+      </div>
+      <div class="jr-notebox" id="jr-notebox"></div>
+    </div>
+    <button id="btn-journal-back" class="btn ghost">돌아가기</button>
   </div>
 </section>
 
@@ -1276,6 +1400,19 @@
       <div class="fb-bar"><i id="fb-bar"></i></div>
     </div>
   </div>
+  <!-- 코스를 다 탔을 때: 10분 더 타실래요? (main.ts tickExtendPrompt) — 묻는 동안에도 레이스는 계속 돈다 -->
+  <div class="extend" id="extend-prompt" hidden>
+    <div class="extend-card" role="dialog" aria-labelledby="extend-title">
+      <div class="extend-title" id="extend-title">완주!</div>
+      <div class="extend-sub" id="extend-sub">10분 더 타실래요?</div>
+      <div class="extend-btns">
+        <button class="btn" id="extend-yes" type="button">10분 더 타기</button>
+        <button class="btn ghost" id="extend-no" type="button">여기서 끝내기</button>
+      </div>
+      <div class="extend-bar"><i id="extend-bar"></i></div>
+      <div class="extend-hint" id="extend-hint"></div>
+    </div>
+  </div>
   <div class="countdown" id="countdown" style="display:none">
     <div class="cd-wrap" id="cd-wrap">
       <svg class="cd-ring" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" pathLength="1"/></svg>
@@ -1297,6 +1434,11 @@
     <div class="chips" id="sum-chips"></div>
     <p class="verdict" id="sum-verdict"></p>
     <div id="sum-arcade" hidden></div>
+    <!-- 오늘의 느낀 점 — 운동 직후가 적기 가장 좋은 때다. 일지와 같은 저장소 (ui/journalScreen.ts mountNoteBox) -->
+    <div class="card sum-journal">
+      <div class="ttl"><span>오늘의 느낀 점</span><button class="link-btn" id="btn-sum-journal" type="button">운동 일지 보기</button></div>
+      <div class="jr-notebox" id="sum-notebox"></div>
+    </div>
     <div class="card sum-chart"><div class="ttl">스플릿 추이 · 목표 대비</div><div id="sum-chart"></div></div>
     <div class="tiles" id="sumgrid"></div>
     <button id="btn-again" class="btn">다시 하기</button>

@@ -88,6 +88,19 @@ export class Arcade {
     private readonly ambience: AmbientSoundscape,
   ) {}
 
+  /**
+   * 세션이 연장됐다 ("10분 더"). 늘어난 길이로 파워 구간을 이어 만들고(같은 seed라 앞부분은 그대로다),
+   * 백조·콕스의 '끝' 기준을 새 끝으로 옮긴다. 코스 띠는 raceHud.setDuration이 다시 그린다.
+   */
+  extend(session: Session) {
+    if (!this.session || session !== this.session || !this.opts) return
+    const D = session.durationSec
+    this.zones.replaceZones(createPowerZones(session.weatherSeed, session.course.profile, D))
+    this.swans?.setDuration(D)
+    this.cox.onExtend()
+    this.raceHud.setStripMarkers(this.zones.zones)
+  }
+
   /** 지금 콤보 단계 (0~5) — 물보라 세기에 쓴다 */
   get comboLevel() { return this.session ? this.combo.level : 0 }
 
@@ -308,6 +321,9 @@ export class Arcade {
     const countable = m.elapsed >= 60 && m.distance > 50
     if (completed && countable) {
       this.ledger.add('완주', COIN_RULES.completion)
+      // 완주 뒤 이어서 탄 10분마다 (다 채운 것만)
+      const extraBlocks = Math.floor((m.elapsed - session.course.durationSec + 1) / 600)
+      if (extraBlocks > 0) this.ledger.add(`연장 ${extraBlocks * 10}분`, COIN_RULES.extension * extraBlocks)
       const t = touchDay(wallet, kstDateKey())
       wallet = t.wallet
       streak = t.streak
