@@ -4,6 +4,7 @@ import {
 import { COURSES } from '../game/courses'
 import { formatSplit, formatClock } from '../game/physics'
 import { deltaChipHtml, escapeHtml, renderSplitChart } from './charts'
+import { prepTotals } from '../game/prep'
 
 /** 기록 화면 렌더링 */
 export function renderHistory(onBack: () => void) {
@@ -18,6 +19,20 @@ export function renderHistory(onBack: () => void) {
     ['총 시간', `${Math.round(t.seconds / 3600)}<span>h</span>`],
     ['총 스트로크', `${t.strokes.toLocaleString('ko-KR')}`],
   ].map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')
+
+  // 로잉 전 운동(스쿼트·코어)의 누적 — 한 적이 있을 때만
+  const prepEl = document.getElementById('hist-prep')
+  if (prepEl) {
+    const p = prepTotals()
+    prepEl.hidden = p.sessions === 0
+    if (p.sessions > 0) {
+      const parts = [`${p.sessions}번`]
+      if (p.squats > 0) parts.push(`스쿼트 ${p.squats.toLocaleString('ko-KR')}개`)
+      if (p.coreReps > 0) parts.push(`코어 ${p.coreReps.toLocaleString('ko-KR')}회`)
+      if (p.holdSeconds > 0) parts.push(`버티기 ${Math.round(p.holdSeconds / 60)}분`)
+      prepEl.textContent = `로잉 전 운동 누적: ${parts.join(' · ')}`
+    }
+  }
 
   if (!history.length) {
     list.innerHTML = '<div class="empty">아직 기록이 없습니다.<br>코스를 한 번 완주하면 여기에 쌓입니다.</div>'
@@ -112,6 +127,7 @@ function row(r: SessionRecord, isPb: boolean): string {
         <span>스트로크 <b>${r.strokeCount}</b></span>
         ${r.coins !== undefined ? `<span>코인 <b>+${r.coins}</b></span>` : ''}
         ${r.comboBest !== undefined && r.comboBest > 0 ? `<span>최장 콤보 <b>${r.comboBest}</b></span>` : ''}
+        ${r.prep ? `<span>로잉 전 <b>${escapeHtml(r.prep.label)}</b> (${formatClock(r.prep.seconds)})</span>` : ''}
       </div>
       <div class="hrow-actions">
         <button class="link-btn" data-id="${escapeHtml(r.id)}">이 기록 삭제</button>

@@ -8,7 +8,7 @@ import { Session, BASE_SPLIT_MIN, BASE_SPLIT_MAX, BASE_SPLIT_STEP, type Phase, t
 import { HeartRateSensor } from './ble/heartRate'
 import { describeRowerData } from './ble/rowerData'
 import { buildFeedback } from './game/feedback'
-import { saveRecord, thinCurve, personalBest, type SessionRecord } from './game/history'
+import { saveRecord, thinCurve, personalBest, loadHistory, type SessionRecord } from './game/history'
 import { FeedbackModal } from './ui/feedbackModal'
 import { renderHistory } from './ui/historyScreen'
 import { RaceHud } from './ui/raceHud'
@@ -31,6 +31,14 @@ import { renderArcadeSummary } from './ui/arcadeSummary'
 import { ghostTrackFrom } from './game/friendGhost'
 import { loadWallet, playerRigColors } from './game/wallet'
 import { COLORS_PLAYER } from './three/rig'
+import { LogUplink } from './diag/uplink'
+import { apiUrl, isLegacyHost, CANONICAL_ORIGIN } from './apiBase'
+import {
+  CORE_CHOICES, SQUAT_CHOICES, buildPrepSteps, hasPrep, loadPrepPlan, loadPrepTempos, prepEstimateSec, prepLabel, savePrepPlan,
+  type PrepPlan, type PrepSummary,
+} from './game/prep'
+import { PrepScreen } from './ui/prepScreen'
+import { PrepCues } from './audio/prepCues'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -58,6 +66,10 @@ let avatarBody: RigBody = loadAvatarBody()
 /** 플레이 모드. 아바타처럼 이 브라우저에 저장된다 */
 const MODE_KEY = 'makeRowing.mode.v1'
 let selectedMode: GameModeId = loadMode()
+/** 로잉 전 운동(스쿼트·코어) 선택. 이 브라우저에 저장된다 */
+let prepPlan: PrepPlan = loadPrepPlan()
+/** 방금 끝낸 준비 운동 — 이어서 타는 로잉 기록에 붙인다 */
+let pendingPrep: PrepSummary | null = null
 
 function loadAvatarBody(): RigBody {
   try { return localStorage.getItem(AVATAR_KEY) === 'female' ? 'female' : 'male' } catch { return 'male' }
@@ -79,15 +91,19 @@ let wakeLockGeneration = 0
 const bleLog: BleDiagnosticEntry[] = []
 const BLE_LOG_LIMIT = 120
 
-function appendBleLog(entry: BleDiagnosticEntry) {
+/**
+ * @param quiet 화면을 건드리지 않고 기록만 한다 — 자동 전송 결과·스크립트 오류처럼 사용자가 한 일이 아닌 항목.
+ *              (패널이 저절로 열리거나 "연결 기록 보기" 버튼이 생기지 않는다)
+ */
+function appendBleLog(entry: BleDiagnosticEntry, quiet = false) {
   bleLog.push(entry)
   if (bleLog.length > BLE_LOG_LIMIT) bleLog.shift()
 
   const panel = $('ble-log-panel')
   const open = $('btn-log-open')
-  open.hidden = false
+  if (!quiet) open.hidden = false
   $('ble-log-count').textContent = String(bleLog.length)
-  if ($('screen-connect').classList.contains('active') || entry.level === 'warning' || entry.level === 'error') {
+  if (!quiet && ($('screen-connect').classList.contains('active') || entry.level === 'warning' || entry.level === 'error')) {
     panel.hidden = false
   }
   const list = $('ble-log-list')
@@ -115,7 +131,7 @@ function appendBleLog(entry: BleDiagnosticEntry) {
   list.append(item)
   while (list.children.length > BLE_LOG_LIMIT) list.firstElementChild?.remove()
   list.scrollTop = list.scrollHeight
-  $('ble-log-state').textContent = entry.message
+  if (!quiet) $('ble-log-state').textContent = entry.message
 }
 
 function bleLogText() {
@@ -127,47 +143,157 @@ function bleLogText() {
   })].join('\n')
 }
 
-/** 세션 궤적 요약 — 10초마다 한 줄. 페이스 보트와의 차이·속도 출처를 같이 남겨 실기기 문제를 나중에 되짚는다 */
-function sessionTraceText(): string {
-  if (!session) return '(세션 없음)'
-  const m = session.metrics()
+/** 지금 보이는 화면 id — 진단 로그에 남긴다 */
+function activeScreenId(): string {
+  return document.querySelector('.screen.active')?.id ?? '-'
+}
+
+/** 브라우저·주소·연결 상태·선택값. "어디서 어떻게 열었는지"가 문제의 절반이다 (iPad Chrome에는 Web Bluetooth가 없다) */
+function envText(): string {
+  let historyCount = -1
+  try { historyCount = loadHistory().length } catch { /* 무시 */ }
+  const wallet = loadWallet()
+  const standalone = (navigator as { standalone?: boolean }).standalone === true
+    || (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches)
+  // 줄마다 따로 감싼다 — 앱이 초기화 도중 죽었을 때(아래쪽 변수가 아직 없다)도 나머지 줄은 서버에 닿아야 한다
+  const line = (make: () => string) => { try { return make() } catch (e) { return `env (읽기 실패: ${e instanceof Error ? e.message : String(e)})` } }
+  return [
+    line(() => `env url=${location.origin}${location.pathname}${location.search} ref=${document.referrer || '-'}`),
+    line(() => `env bluetooth=${'bluetooth' in navigator} secure=${window.isSecureContext} online=${navigator.onLine} visible=${document.visibilityState} standalone=${standalone}`),
+    line(() => `env viewport=${window.innerWidth}x${window.innerHeight} screen=${screen.width}x${screen.height} dpr=${window.devicePixelRatio} lang=${navigator.language} touch=${navigator.maxTouchPoints}`),
+    line(() => `env source=${source ? (source instanceof MockSource ? 'sim' : 'ble') : 'none'} name=${source?.name ?? '-'} status=${source?.status ?? '-'} hrSensor=${hrSensor?.status ?? 'none'} rowerHr=${rowerHr?.bpm ?? '-'}`),
+    line(() => `env select course=${selectedCourse.id} tier=${selectedTier.id} mode=${selectedMode} avatar=${avatarBody} prep=${prepLabel(prepPlan) || '-'}`),
+    line(() => `env history=${historyCount} coins=${wallet.coins} streak=${wallet.streak} screen=${activeScreenId()} muted=${metronome.isMuted}`),
+  ].join('\n')
+}
+
+/** 이 브라우저에 저장된 최근 기록 요약 — 기록이 어디서부터 남았는지(곡선의 첫 점)를 서버에서 볼 수 있게 한다 */
+function historyDigestText(): string {
+  try {
+    const all = loadHistory()
+    if (!all.length) return 'history (없음)'
+    const rows = all.slice(0, 6).map(r => {
+      const pts = r.curve ?? []
+      const valid = pts.filter(p => isFinite(p.split) && p.split > 0 && p.split < 600)
+      return `history ${r.at} ${r.courseId} mode=${r.mode ?? 'classic'} elapsed=${Math.round(r.elapsed)} dist=${Math.round(r.distance)}`
+        + ` avg=${isFinite(r.avgSplit) ? r.avgSplit.toFixed(1) : '-'} done=${r.completed} gap=${Math.round(r.gap)}`
+        + ` curve=${valid.length}/${pts.length} first=${valid[0]?.t ?? '-'} last=${valid[valid.length - 1]?.t ?? '-'} coins=${r.coins ?? '-'}`
+    })
+    const curve = (all[0]!.curve ?? []).map(p => `${p.t}:${isFinite(p.split) ? p.split : '-'}`).join(' ')
+    return [...rows, `history latest curve ${curve}`].join('\n')
+  } catch (e) {
+    return `history (읽기 실패: ${e instanceof Error ? e.message : String(e)})`
+  }
+}
+
+/** 친구 고스트와 타는 중이면 그 이름 — 궤적의 ghost= 표시에 쓴다 */
+let raceFriendName: string | null = null
+
+/**
+ * 세션 궤적 요약. 출발 뒤 30초는 초마다(출발·기록 시작이 어긋나는 문제를 본다), 그 뒤는 5초마다 한 줄.
+ * 페이스 보트·고스트와의 차이, 속도 출처, 기기가 보낸 필드별 횟수를 같이 남겨 실기기 문제를 나중에 되짚는다.
+ * @param s 요약 화면에서는 세션을 이미 내려놓았으므로 끝난 세션을 넘겨받는다
+ */
+function sessionTraceText(s: Session | null = session): string {
+  if (!s) return '(세션 없음)'
+  const m = s.metrics()
+  const d = s.diagnostics()
+  const raw = s.lastRaw
+  const num = (v: number, digits = 1) => isFinite(v) ? v.toFixed(digits) : '-'
+  const ghost = s.ghost ? (raceFriendName ? `friend:${raceFriendName}` : 'pb') : 'none'
   // d는 기기 거리, sd는 화면 속도 적분 거리 — 둘이 벌어지면 콘솔의 페이스와 거리가 서로 다른 모델이라는 뜻이다
-  const head = `session course=${session.course.id} mode=${session.mode} base=${session.baseSplit}s phase=${session.phase} elapsed=${m.elapsed.toFixed(1)} dist=${m.distance.toFixed(1)} speedDist=${session.speedDistance.toFixed(1)} paceBoat=${session.paceDistance.toFixed(1)} gap=${m.gap.toFixed(1)} speedSource=${m.speedSource} paceDistrusted=${m.paceDistrusted} sim=${source instanceof MockSource}`
-  const rows = session.track
-    .filter(x => x.t % 10 === 0)
-    .map(x => `${x.t}\t${x.d.toFixed(0)}\t${x.sd.toFixed(0)}\t${isFinite(x.split) ? x.split.toFixed(1) : '-'}\t${x.spm.toFixed(1)}\t${x.power.toFixed(0)}`)
-  return [head, 't\td\tsd\tsplit\tspm\tW', ...rows].join('\n')
+  const head = [
+    `session course=${s.course.id} mode=${s.mode} base=${s.baseSplit}s phase=${s.phase} elapsed=${m.elapsed.toFixed(1)} remaining=${m.remaining.toFixed(0)} sim=${source instanceof MockSource}`,
+    `session dist=${m.distance.toFixed(1)} speedDist=${s.speedDistance.toFixed(1)} paceBoat=${s.paceDistance.toFixed(1)} gap=${m.gap.toFixed(1)} ghost=${ghost} ghostGap=${m.ghostGap === null ? '-' : m.ghostGap.toFixed(1)}`
+      + ` split=${num(m.split)} target=${num(m.targetSplit)} avg=${num(m.avgSplit)} spm=${m.spm.toFixed(1)} hr=${m.heartRate ?? '-'}`,
+    `session speedSource=${m.speedSource} paceDistrusted=${m.paceDistrusted} stalled=${m.stallReason ?? 'no'} strokes=${m.strokeCount}`
+      + ` samples=${d.samples} rate=${d.hz.toFixed(2)}Hz fields=${Object.entries(d.fields).map(([k, v]) => `${k}:${v}`).join(',')}`,
+    `session lastRaw=${raw ? describeRowerData(raw) : '-'}`,
+  ]
+  const rows = s.track
+    .filter(x => x.t < 30 || x.t % 5 === 0)
+    .map(x => `${x.t}\t${x.d.toFixed(0)}\t${x.sd.toFixed(0)}\t${num(x.split)}\t${x.spm.toFixed(1)}\t${x.power.toFixed(0)}\t${x.gap.toFixed(1)}\t${x.hr || '-'}`)
+  return [...head, 't\td\tsd\tsplit\tspm\tW\tgap\thr', ...rows].join('\n')
 }
 
 /**
- * 진단 로그 + 세션 궤적을 서버(/api/log → Vercel Blob)에 올린다.
- * 실기기는 집에 있고 확인은 다른 곳에서 하므로, 복사·붙여넣기 없이도 로그가 남게 한다.
+ * 진단 로그 + 환경 + 세션 궤적을 서버(/api/log → Vercel Blob)에 올린다.
+ * 실기기는 집에 있고 확인은 다른 곳에서 하므로, 버튼을 누르지 않아도 로그가 남게 한다 (src/diag/uplink.ts).
  */
-let uploadBusy = false
-async function uploadBleLog(reason: string): Promise<boolean> {
-  if (uploadBusy) return false
-  uploadBusy = true
-  try {
-    const body = `${bleLogText()}\n\n--- ${reason} ---\n${sessionTraceText()}`
-    const res = await fetch('/api/log', {
-      method: 'POST',
-      headers: { 'content-type': 'text/plain; charset=utf-8', 'x-makerowing': '1' },
-      body,
-    })
-    const data = await res.json().catch(() => ({})) as { url?: string; error?: string; hint?: string }
-    if (!res.ok) {
-      appendBleLog({ at: Date.now(), level: 'info', code: 'log.upload.failed', message: `서버 전송 실패 (${res.status} ${data.error ?? ''})`, detail: data.hint })
-      return false
-    }
-    appendBleLog({ at: Date.now(), level: 'info', code: 'log.upload.ok', message: `진단 로그를 서버에 보냈습니다 (${reason})`, detail: data.url })
-    return true
-  } catch (e) {
-    appendBleLog({ at: Date.now(), level: 'info', code: 'log.upload.failed', message: '서버 전송 실패 (네트워크)', detail: e instanceof Error ? e.message : String(e) })
-    return false
-  } finally {
-    uploadBusy = false
-  }
+const uplink = new LogUplink(apiUrl('/api/log'))
+/**
+ * 자동 전송 여부. 개발 서버와 자동화 브라우저(테스트)는 운영 로그를 채우지 않는다 — `?diag=1`을 붙이면 켠다.
+ * "서버로 보내기" 버튼은 언제나 보낸다.
+ */
+const AUTO_DIAG = new URLSearchParams(location.search).get('diag') === '1'
+  || (!import.meta.env.DEV && !navigator.webdriver)
+
+function diagBody(reason: string, traceOf: Session | null = session): string {
+  const withHistory = reason === 'open' || reason === 'manual' || reason === 'finished' || reason === 'quit'
+  return `${bleLogText()}\n\n--- ${reason} @ ${new Date().toISOString()} ---\n${envText()}\n${sessionTraceText(traceOf)}`
+    + (withHistory ? `\n${historyDigestText()}` : '')
 }
+
+/**
+ * @param auto    앱이 스스로 보내는 경우 (AUTO_DIAG가 꺼져 있으면 건너뛴다). 성공은 기록하지 않는다 — 진단 로그 자리를 차지한다
+ * @param traceOf 궤적을 남길 세션. 기본은 지금 세션
+ */
+async function uploadBleLog(reason: string, auto = false, traceOf: Session | null = session): Promise<boolean> {
+  if (auto && !AUTO_DIAG) return false
+  const r = await uplink.send(diagBody(reason, traceOf), reason)
+  if (r.error === 'busy') return false
+  if (!r.ok) {
+    const last = bleLog[bleLog.length - 1]
+    if (!auto || last?.code !== 'log.upload.failed') {
+      appendBleLog({
+        at: Date.now(), level: 'info', code: 'log.upload.failed',
+        message: `서버 전송 실패 (${reason} · ${r.status ?? '네트워크'} ${r.error ?? ''}) — 다음에 앱을 열 때 다시 보냅니다`, detail: r.hint,
+      }, auto)
+    }
+    return false
+  }
+  if (!auto) appendBleLog({ at: Date.now(), level: 'info', code: 'log.upload.ok', message: `진단 로그를 서버에 보냈습니다 (${reason})`, detail: r.url })
+  return true
+}
+
+// 앱을 여는 순간: 지난번에 못 보낸 로그를 먼저 보내고, 어떤 브라우저·주소로 열었는지와 최근 기록 요약을 남긴다.
+window.setTimeout(async () => {
+  if (!AUTO_DIAG) return
+  await uplink.flushOutbox()
+  await uploadBleLog('open', true)
+}, 1_500)
+
+// 화면이 가려지거나 닫히는 순간 레이스 중이면 궤적을 보낸다 (fetch는 끊기므로 sendBeacon)
+function beaconIfRiding(reason: string) {
+  if (!AUTO_DIAG || !session || session.phase === 'idle' || session.phase === 'finished') return
+  if (Date.now() - uplink.lastAttemptAt < 15_000) return
+  uplink.beacon(diagBody(reason), reason)
+}
+window.addEventListener('pagehide', () => beaconIfRiding('pagehide'))
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') beaconIfRiding('hidden') })
+
+// 스크립트 오류도 진단 로그에 남기고 서버로 보낸다 — 화면에는 띄우지 않는다
+let jsErrorCount = 0
+let jsErrorUploads = 0
+let jsErrorTimer: number | null = null
+function recordJsError(kind: 'error' | 'rejection', message: string, detail?: string) {
+  if (jsErrorCount >= 20) return
+  jsErrorCount++
+  appendBleLog({ at: Date.now(), level: 'info', code: `js.${kind}`, message: message.slice(0, 300), detail: detail?.slice(0, 1_200) }, true)
+  if (jsErrorUploads >= 3 || jsErrorTimer !== null) return
+  jsErrorTimer = window.setTimeout(() => {
+    jsErrorTimer = null
+    jsErrorUploads++
+    void uploadBleLog('js-error', true)
+  }, 4_000)
+}
+window.addEventListener('error', e => {
+  recordJsError('error', e.message || 'error', `${e.filename ?? ''}:${e.lineno ?? 0}:${e.colno ?? 0}\n${e.error instanceof Error ? e.error.stack ?? '' : ''}`)
+})
+window.addEventListener('unhandledrejection', e => {
+  const reason: unknown = e.reason
+  recordJsError('rejection', reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason), reason instanceof Error ? reason.stack : undefined)
+})
 
 $('btn-log-send').addEventListener('click', async () => {
   const button = $<HTMLButtonElement>('btn-log-send')
@@ -201,6 +327,11 @@ $('btn-log-open').addEventListener('click', () => { $('ble-log-panel').hidden = 
 $('btn-log-close').addEventListener('click', () => { $('ble-log-panel').hidden = true })
 
 // ── 연결 화면 ───────────────────────────────────────────────
+// 옛 배포 주소(chatgpt.site)는 직접 다시 배포해야만 갱신된다. 거기서 열었으면 늘 최신인 새 주소를 알려 준다.
+if (isLegacyHost()) {
+  $('old-host').hidden = false
+  $('old-host-go').addEventListener('click', () => { location.href = `${CANONICAL_ORIGIN}/` })
+}
 const note = $('connect-note')
 const isIPad = /iPad/i.test(navigator.userAgent)
   || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -299,10 +430,14 @@ async function connectBle(scanMode: BleScanMode) {
     $('simctl').classList.remove('on')
     $('ble-log-panel').hidden = true
     goCourseSelect()
+    // 첫 패킷 몇 개(기기가 어떤 필드를 어떤 값으로 보내는지)와 심박 서비스 유무가 찍힌 뒤에 서버로 보낸다
+    window.setTimeout(() => { if (source === src) void uploadBleLog('connected', true) }, 8_000)
   } catch (error) {
     if (scanMode === 'ftms' && error instanceof DOMException && error.name === 'NotFoundError') {
       err.textContent = 'FTMS 목록에서 찾지 못했습니다. 아래 “주변 Bluetooth 기기 전체 보기”로 다시 시도하세요.'
     }
+    // 연결 실패도 서버에 남긴다 (연달아 누르면 20초에 한 번만)
+    if (Date.now() - uplink.lastAttemptAt > 20_000) void uploadBleLog('connect-failed', true)
   }
   finally {
     primary.disabled = false
@@ -405,7 +540,35 @@ function goCourseSelect() {
   // 오늘의 도전·친구 고스트·내 보트(코인 해금)·별명·최대 심박 — src/ui/garage.ts
   setGarageTier(selectedTier.id)
   renderArcadeSelect(selectHooks)
+  renderPrepPick()
   show('screen-course')
+}
+
+/** 로잉 전 운동 고르기 — 스쿼트 개수와 코어 라운드. 고르면 시작 버튼이 운동 안내부터 연다 */
+function renderPrepPick() {
+  const chip = (label: string, selected: boolean, onPick: () => void) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'prep-chip' + (selected ? ' sel' : '')
+    b.setAttribute('aria-pressed', String(selected))
+    b.textContent = label
+    b.addEventListener('click', () => { onPick(); savePrepPlan(prepPlan); renderPrepPick() })
+    return b
+  }
+  $('prep-squats').replaceChildren(...SQUAT_CHOICES.map(n =>
+    chip(n === 0 ? '없음' : `${n}개`, prepPlan.squats === n, () => { prepPlan = { ...prepPlan, squats: n } })))
+  $('prep-core').replaceChildren(...CORE_CHOICES.map(c =>
+    chip(c.label, prepPlan.core === c.id, () => { prepPlan = { ...prepPlan, core: c.id } })))
+  const on = hasPrep(prepPlan)
+  if (on) {
+    const steps = buildPrepSteps(prepPlan)
+    const tempos = loadPrepTempos()
+    const minutes = Math.max(1, Math.round(prepEstimateSec(steps, s => tempos[s.id] ?? s.tempo) / 60))
+    $('prep-hint').textContent = `${prepLabel(prepPlan)} · 약 ${minutes}분. 시작을 누르면 운동 안내가 먼저 나오고, 끝나면 로잉으로 넘어갑니다. 횟수는 박자에 맞춰 자동으로 셉니다.`
+  } else {
+    $('prep-hint').textContent = '고르면 로잉 전에 스쿼트·코어 안내가 먼저 나옵니다. 스쿼트는 50개씩 세트로 나눠 셉니다.'
+  }
+  $('btn-start').textContent = on ? '운동 후 로잉 시작' : '시작'
 }
 
 /** 코스 선택 화면의 재미 요소(오늘의 도전·친구 고스트)가 선택을 바꿀 때 쓰는 고리 */
@@ -519,7 +682,10 @@ $('btn-back').addEventListener('click', async () => {
   show('screen-connect')
 })
 
-$('btn-start').addEventListener('click', () => startRace())
+$('btn-start').addEventListener('click', () => {
+  if (hasPrep(prepPlan)) startPrep()
+  else { pendingPrep = null; startRace() }
+})
 
 // ── 기록 화면 ───────────────────────────────────────────────
 function goHistory(back: () => void) {
@@ -540,6 +706,23 @@ const ambience = new AmbientSoundscape(metronome)
 /** 상어 추격 모드의 배경 음악 — 달리는 동안 켜지고 요약·종료·화면 이탈에서 멈춘다 */
 const sharkScore = new SharkScore(metronome)
 const hud = new RaceHud()
+/** 로잉 전 운동 안내 화면 */
+const prepScreen = new PrepScreen(new PrepCues(metronome))
+
+/** 로잉 전 운동을 시작한다. 끝나면 완료 카드의 '로잉 시작'이 레이스로 넘긴다 */
+function startPrep() {
+  if (!source) return
+  // 첫 await 전에 — iPad가 Web Audio를 사용자 제스처로 인정한다 (횟수 소리가 여기서 나야 한다)
+  void metronome.unlock()
+  pendingPrep = null
+  void requestWakeLock()
+  show('screen-prep')
+  prepScreen.start(prepPlan, {
+    onRow: summary => { pendingPrep = summary; void startRace() },
+    onExit: () => { pendingPrep = null; releaseWakeLock(); goCourseSelect() },
+  })
+  void uploadBleLog('prep-start', true)
+}
 /** 재미 요소 — 리듬 콤보·파워 구간·랜드마크 체크포인트·백조·날씨 보너스·심박 존·코인, 그리고 콕스 음성 (src/ui/arcade.ts) */
 const coxVoice = new CoxVoice(metronome)
 const arcade = new Arcade(hud, coxVoice, ambience)
@@ -580,8 +763,11 @@ let lastStallReason: StallReason = null
 let lastStepIntensity = 1
 /** 출발 대기 → 출발 전환을 잡기 위한 직전 세션 상태 */
 let lastPhase: Phase | null = null
-/** 레이스 90초 시점 자동 업로드를 세션당 한 번만 */
-let earlyUploadDone = false
+/** 다음 자동 업로드 시각 (세션 시계, 초). 출발 90초 뒤 처음, 그 뒤 5분마다 */
+let nextRaceUploadAt = 90
+/** 다음 보관함 저장 시각 (세션 시계, 초) — 탭이 죽어도 궤적이 남게 30초마다 */
+let nextStashAt = 30
+const RACE_UPLOAD_EVERY = 300
 /** 기기 페이스를 버리고 거리로 잰 속도로 바꾼 사실을 진단 로그에 한 번만 남기기 위한 직전 값 */
 let lastPaceDistrusted = false
 /** 재미 요소 층에서 예외가 났을 때 세션당 한 번만 기록하고 끄기 위한 표시 */
@@ -607,7 +793,9 @@ async function startRace() {
     selectedCourse, selectedTier.split, ghost,
     weatherSeed ? `${selectedCourse.id}:${weatherSeed}` : undefined, selectedMode,
   )
-  earlyUploadDone = false
+  nextRaceUploadAt = 90
+  nextStashAt = 30
+  raceFriendName = friend?.name ?? null
   arcadeErrorLogged = false
   hideModeToast()
   const knownHr = (hrSensor?.status === 'connected' ? lastHr : null) ?? rowerHr
@@ -792,6 +980,9 @@ function frame(now: number) {
   const dt = Math.min(0.1, realDt)
   last = now
 
+  // 로잉 전 운동: 횟수·초는 실제 흐른 시간으로 센다
+  if (prepScreen.active) prepScreen.update(realDt)
+
   if (session && view && $('screen-race').classList.contains('active')) {
     // 세션 시계·페이스 보트는 실제 흐른 시간만큼 간다. 내 거리는 기기가 실제 시간으로 쌓으므로,
     // 3D가 무거워 프레임이 0.1초를 넘길 때마다 잘라 버리면 시계와 페이스 보트만 늦게 가서
@@ -938,13 +1129,20 @@ function updateHud(dt: number) {
   // 모드 사건: 상어 경고·물림, 라이벌 버팀·추월. 상어 모드의 배경 음악은 가까울수록 빨라진다
   for (const e of session.drainModeEvents()) handleModeEvent(e)
   if (m.shark) sharkScore.update(m.shark.danger, m.shark.state, session.phase === 'running')
-  if (!earlyUploadDone && session.phase === 'running' && m.elapsed >= 90 && !(source instanceof MockSource)) {
-    earlyUploadDone = true
-    void uploadBleLog('race-90s')
+  // 자동 업로드: 출발 90초 뒤와 그 뒤 5분마다 (시뮬레이터 세션도 — 무엇으로 탔는지가 진단의 절반이다).
+  // 그 사이 30초마다 보관함에만 넣어 둔다.
+  if (session.phase === 'running' && m.elapsed >= nextRaceUploadAt) {
+    nextRaceUploadAt = m.elapsed + RACE_UPLOAD_EVERY
+    void uploadBleLog(`race-${Math.round(m.elapsed)}s`, true)
+  } else if (AUTO_DIAG && session.phase === 'running' && m.elapsed >= nextStashAt) {
+    nextStashAt = m.elapsed + 30
+    uplink.stash(diagBody('stash'), 'stash')
   }
 
   // 숫자·게이지·코스 띠·미니맵
   hud.update(m, session.stroke, session.phase === 'running', dt)
+  // 보트 머리 위 이름표: 목표 페이스 / 내 최고 / 라이벌 이름
+  hud.setBoatTags(view.actorTags(), m.rival?.name ?? null)
 
   // 기기 페이스가 거리와 어긋나 버린 순간을 진단 로그에 남긴다 — 다음에 "페이스가 안 나온다"는 보고가 오면 여기서 단위를 읽는다.
   // 레이스 중 패널이 튀어나오지 않게 info로 남긴다 (warning은 패널을 연다).
@@ -1015,6 +1213,7 @@ function showSummary() {
   view?.dispose(); view = null
   feedbackModal.reset()
   hideModeToast()
+  hud.hideBoatTags()
   releaseWakeLock()
 
   const completed = m.progress >= 0.999
@@ -1106,9 +1305,12 @@ function showSummary() {
     }
     if (arc.coinsTotal > 0) rec.coins = arc.coinsTotal
     if (arc.comboBest > 0) rec.comboBest = arc.comboBest
+    if (pendingPrep) rec.prep = { label: pendingPrep.label, seconds: pendingPrep.seconds, squats: pendingPrep.squats }
     saveRecord(rec)
     savedRecord = rec
   }
+  const prepDone = pendingPrep
+  pendingPrep = null
 
   // 거리는 한 번만 크게 — 나머지는 타일. 비교는 칩으로 (글리프 + 글자, 색만으로 뜻을 나르지 않는다)
   $('sum-dist').textContent = (m.distance / 1000).toFixed(2)
@@ -1127,6 +1329,7 @@ function showSummary() {
   if (isFinite(m.avgSplit) && m.distance > 50) chips.push(deltaChipHtml(m.avgSplit - s.baseSplit, 's', '목표 스플릿 대비', false))
   if (prevBest && completed) chips.push(deltaChipHtml(m.distance - prevBest.distance, 'm', '내 최고 대비'))
   if (friendName && s.ghost && completed) chips.push(deltaChipHtml(m.distance - s.ghost.record.distance, 'm', `친구 ${friendName} 대비`))
+  if (prepDone) chips.push(`<span class="delta flat"><i>●</i><b>${prepDone.label}</b><span>로잉 전 운동 · ${formatClock(prepDone.seconds)}</span></span>`)
   $('sum-chips').innerHTML = chips.join('')
 
   const avgSpeed = m.elapsed > 0 ? (m.distance / m.elapsed) * 3.6 : 0
@@ -1142,7 +1345,8 @@ function showSummary() {
     .map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`)
     .join('')
 
-  if (!(source instanceof MockSource)) void uploadBleLog(completed ? 'finished' : 'quit')
+  // 끝난 세션의 궤적을 통째로 보낸다 (세션은 위에서 내려놓았으므로 넘겨준다)
+  void uploadBleLog(completed ? 'finished' : 'quit', true, s)
   // 코인 내역·콤보·체크포인트·순위표 올리기·친구 고스트 링크
   renderArcadeSummary($('sum-arcade'), arc, { record: savedRecord, completed, build: BUILD })
   show('screen-summary')
@@ -1178,6 +1382,11 @@ function releaseWakeLock() {
   wakeLock = null
 }
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && $('screen-prep').classList.contains('active')) {
+    // 준비 운동 중 화면이 돌아오면 다시 깨워 둔다 (소리도)
+    requestWakeLock()
+    void metronome.unlock()
+  }
   if (document.visibilityState === 'visible' && $('screen-race').classList.contains('active')) {
     requestWakeLock()
     void metronome.unlock()

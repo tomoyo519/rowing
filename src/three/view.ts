@@ -34,6 +34,18 @@ const ACTOR_BEHIND_M = 160
 const FRAME_M = 90
 /** 뒤 보기 창은 상대가 이만큼(m) 넘게 뒤에 있을 때 켜진다 — 바로 옆은 본 화면에 보인다 */
 const MIRROR_FROM_M = 3
+/** 이름표를 띄울 높이 (m) — 로어 머리(약 1.1m) 바로 위 */
+const TAG_HEIGHT = 1.4
+
+/** 보트 머리 위 이름표의 화면 좌표 (CSS px, 캔버스 좌상단 기준) */
+export interface TagPoint { x: number; y: number }
+export interface ActorTags {
+  pace: TagPoint | null
+  ghost: TagPoint | null
+  rival: TagPoint | null
+}
+
+const _tag = new THREE.Vector3()
 /**
  * 상어 시점(상어 모드) 카메라가 보는 레이어. 반사 레이어(1)와 겹치지 않게 2.
  * 추격 카메라는 앞만 보므로 뒤에서 오는 상어는 물릴 때까지 안 보인다 — 가로 화면에서는 왼쪽 절반,
@@ -643,6 +655,30 @@ export class View {
   }
 
   get cameraName(): string { return CAMERAS[this.camIndex]!.name }
+
+  /**
+   * 상대 보트 머리 위 이름표 자리. 화면에 보트가 둘(페이스 보트 + 내 최고 기록)일 때 어느 쪽이 무엇인지 화면에서 바로 읽힌다.
+   * 본 화면에 안 보이는 보트(숨김·카메라 뒤·화면 밖·상어 시점이 덮는 왼쪽 절반)는 null.
+   * render() 뒤에 부른다 — 그때의 카메라 행렬을 쓴다.
+   */
+  actorTags(): ActorTags {
+    return {
+      pace: this.pace ? this.tagPoint(this.pace.group) : null,
+      ghost: this.ghost ? this.tagPoint(this.ghost.group) : null,
+      rival: this.rivals.length ? this.tagPoint(this.rivals[this.rivalSlot]!.group) : null,
+    }
+  }
+
+  private tagPoint(group: THREE.Object3D): TagPoint | null {
+    if (!group.visible) return null
+    _tag.set(group.position.x, TAG_HEIGHT, group.position.z).project(this.camera)
+    if (_tag.z < -1 || _tag.z > 1 || Math.abs(_tag.x) > 1 || Math.abs(_tag.y) > 1) return null
+    const c = this.renderer.domElement
+    const x = (_tag.x * 0.5 + 0.5) * (c.clientWidth || 1)
+    const y = (1 - (_tag.y * 0.5 + 0.5)) * (c.clientHeight || 1)
+    if (this.mainRect && x < this.mainRect.x) return null
+    return { x, y }
+  }
 
   /** 내 보트 물보라 배율 — 리듬 콤보 단계에 따라 커진다 (1 = 기본) */
   setSplashBoost(boost: number) {

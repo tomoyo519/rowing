@@ -4,6 +4,7 @@
 //   GET  /api/daily?date=YYYY-MM-DD&device=ID   그날 순위표 → { date, count, entries: [...상위 50] }
 // 스토어는 Private이라 blob도 private으로 쓰고 SDK get()으로 읽는다. 별명 외의 개인정보는 받지 않는다.
 import { put, list, get } from '@vercel/blob'
+import { cors, fromApp } from './_cors.js'
 
 const PREFIX = 'daily/'
 const TOP = 50
@@ -72,13 +73,14 @@ function publicEntry(e, device) {
 }
 
 export default async function handler(req, res) {
+  if (cors(req, res)) return
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     res.status(503).json({ error: 'blob-not-configured' })
     return
   }
 
   if (req.method === 'POST') {
-    if (req.headers['x-makerowing'] !== '1') { res.status(403).json({ error: 'forbidden' }); return }
+    if (!fromApp(req)) { res.status(403).json({ error: 'forbidden' }); return }
     const body = await readJson(req)
     if (!body) { res.status(400).json({ error: 'bad-json' }); return }
     const { date, distance, courseId, mode, deviceId } = body

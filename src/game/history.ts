@@ -43,6 +43,8 @@ export interface SessionRecord {
   coins?: number
   /** 최장 리듬 콤보 */
   comboBest?: number
+  /** 이 로잉 직전에 한 준비 운동 (스쿼트·코어). 없으면 하지 않았다 */
+  prep?: { label: string; seconds: number; squats: number }
 }
 
 /** 기록 행에 붙이는 모드 꼬리표. 클래식이면 빈 문자열 */

@@ -1,6 +1,7 @@
 import { COURSES, PACE_TIERS } from './courses'
 import { GAME_MODES, type GameModeId } from './modes'
 import { seededRandom } from './random'
+import { apiUrl } from '../apiBase'
 
 /**
  * 오늘의 도전 — 날짜가 seed인 코스·모드·페이스를 모두가 같은 조건으로 탄다.
@@ -105,7 +106,7 @@ export interface DailySubmission {
 /** 순위표에 올린다. 같은 기기의 더 좋은 기록만 남는다(서버 판단). 실패하면 false */
 export async function submitDaily(s: DailySubmission, build: string): Promise<{ ok: boolean; rank?: number; error?: string }> {
   try {
-    const res = await fetch('/api/daily', {
+    const res = await fetch(apiUrl('/api/daily'), {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-makerowing': '1' },
       body: JSON.stringify({ ...s, deviceId: deviceId(), build }),
@@ -119,7 +120,7 @@ export async function submitDaily(s: DailySubmission, build: string): Promise<{ 
 
 export async function fetchLeaderboard(date: string): Promise<{ entries: LeaderboardEntry[]; count: number } | null> {
   try {
-    const res = await fetch(`/api/daily?date=${encodeURIComponent(date)}&device=${encodeURIComponent(deviceId())}`)
+    const res = await fetch(apiUrl(`/api/daily?date=${encodeURIComponent(date)}&device=${encodeURIComponent(deviceId())}`))
     if (!res.ok) return null
     const data = await res.json() as { entries?: LeaderboardEntry[]; count?: number }
     return { entries: Array.isArray(data.entries) ? data.entries : [], count: data.count ?? 0 }

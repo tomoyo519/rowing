@@ -1,6 +1,6 @@
 // Vercel 서버리스 함수 — 앱이 보낸 Bluetooth 진단 로그·세션 궤적을 Vercel Blob에 저장하고, 나중에 키로 읽는다.
 // 실기기는 집에, 확인하는 사람은 다른 곳에 있어도 로그를 받을 수 있게 한다.
-//   POST /api/log                      본문(text/plain) 저장 → { url, bytes }   (헤더 x-makerowing: 1 필요)
+//   POST /api/log                      본문(text/plain) 저장 → { url, bytes }   (헤더 x-makerowing: 1 또는 ?m=1 — sendBeacon용)
 //   GET  /api/log?key=K                최근 로그 목록(JSON)
 //   GET  /api/log?key=K&latest=1       가장 최근 로그 본문(text)
 //   GET  /api/log?key=K&n=3            최근 3개 본문을 이어서(text)
@@ -8,6 +8,7 @@
 // 환경변수: BLOB_STORE_ID(+Vercel OIDC) 또는 BLOB_READ_WRITE_TOKEN — Storage에서 스토어를 프로젝트에 연결하면 자동 추가,
 //           LOG_READ_KEY (읽기 키 — 대시보드에서 직접 설정)
 import { put, list, get } from '@vercel/blob'
+import { cors, fromApp } from './_cors.js'
 
 const PREFIX = 'ble-logs/'
 const MAX_BYTES = 512 * 1024
@@ -22,6 +23,7 @@ async function readBody(req) {
 }
 
 export default async function handler(req, res) {
+  if (cors(req, res)) return
   // 스토어를 프로젝트에 연결하면 요즘은 읽기·쓰기 토큰 대신 BLOB_STORE_ID + Vercel OIDC 토큰이 들어온다. SDK가 둘 다 알아서 쓴다.
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     res.status(503).json({ error: 'blob-not-configured', hint: 'Vercel 대시보드 → Storage → Blob 스토어를 이 프로젝트에 연결한 뒤 다시 배포하세요' })
@@ -29,7 +31,7 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'POST') {
-    if (req.headers['x-makerowing'] !== '1') { res.status(403).json({ error: 'forbidden' }); return }
+    if (!fromApp(req)) { res.status(403).json({ error: 'forbidden' }); return }
     const text = await readBody(req)
     if (!text || !text.trim()) { res.status(400).json({ error: 'empty' }); return }
     const body = text.length > MAX_BYTES ? text.slice(-MAX_BYTES) : text

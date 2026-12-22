@@ -3,6 +3,7 @@
 //   GET  /api/ghost?id  → 저장한 JSON
 // 별명과 기록 숫자만 받는다. id는 10자리 무작위라 주소를 아는 사람만 연다.
 import { put, get } from '@vercel/blob'
+import { cors, fromApp } from './_cors.js'
 import { randomBytes } from 'node:crypto'
 
 const PREFIX = 'ghosts/'
@@ -36,13 +37,14 @@ function sanitizeName(name) {
 }
 
 export default async function handler(req, res) {
+  if (cors(req, res)) return
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     res.status(503).json({ error: 'blob-not-configured' })
     return
   }
 
   if (req.method === 'POST') {
-    if (req.headers['x-makerowing'] !== '1') { res.status(403).json({ error: 'forbidden' }); return }
+    if (!fromApp(req)) { res.status(403).json({ error: 'forbidden' }); return }
     const body = await readJson(req)
     if (!body) { res.status(400).json({ error: 'bad-json' }); return }
     const { courseId, distance, elapsed, curve } = body

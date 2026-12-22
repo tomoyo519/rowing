@@ -176,8 +176,13 @@ export class Session {
   private lastHeartRate: number | undefined
   private lastHeartRateAt: number | undefined
   private startStrokeCount: number | null = null
-  /** 초마다 한 줄. d는 기기 거리, sd는 화면 속도를 적분한 거리 */
-  readonly track: { t: number; d: number; sd: number; split: number; spm: number; power: number }[] = []
+  /** 초마다 한 줄. d는 기기 거리, sd는 화면 속도를 적분한 거리, gap은 페이스 보트 대비, hr은 심박(없으면 0) */
+  readonly track: { t: number; d: number; sd: number; split: number; spm: number; power: number; gap: number; hr: number }[] = []
+  /** 진단용: 세션이 받은 샘플 수와 필드별 횟수. 어떤 기기가 무엇을 얼마나 자주 보내는지 로그로 남긴다 */
+  private sampleCount = 0
+  private firstSampleAt: number | null = null
+  private lastSampleAt: number | null = null
+  private readonly fieldCounts = { pace: 0, power: 0, dist: 0, strokeCount: 0, strokeRate: 0, hr: 0 }
   private lastTrackAt = -1
 
   /** 마지막 샘플 이후 흐른 시간 (초) */
@@ -524,6 +529,16 @@ export class Session {
   onSample(s: RowerSample) {
     this.sinceSample = 0
     this.lastSample = s
+    this.sampleCount++
+    this.firstSampleAt ??= s.at
+    this.lastSampleAt = s.at
+    const fc = this.fieldCounts
+    if (s.instantaneousPace !== undefined) fc.pace++
+    if (s.instantaneousPower !== undefined) fc.power++
+    if (s.totalDistance !== undefined) fc.dist++
+    if (s.strokeCount !== undefined) fc.strokeCount++
+    if (s.strokeRate !== undefined) fc.strokeRate++
+    if (s.heartRate !== undefined) fc.hr++
     if (s.heartRate !== undefined) {
       this.lastHeartRate = s.heartRate
       this.lastHeartRateAt = s.at
@@ -671,10 +686,23 @@ export class Session {
     if (sec !== this.lastTrackAt) {
       this.lastTrackAt = sec
       const m = this.metrics()
-      this.track.push({ t: sec, d: m.distance, sd: this.speedDistance, split: m.split, spm: m.spm, power: m.power })
+      this.track.push({
+        t: sec, d: m.distance, sd: this.speedDistance, split: m.split, spm: m.spm, power: m.power,
+        gap: m.gap, hr: m.heartRate ?? 0,
+      })
     }
 
     if (this.elapsed >= this.course.durationSec) this.finish()
+  }
+
+  /** 진단 로그용: 받은 샘플 수, 평균 주기(Hz), 필드별 횟수 */
+  diagnostics(): { samples: number; hz: number; fields: Record<string, number> } {
+    const span = this.firstSampleAt !== null && this.lastSampleAt !== null ? (this.lastSampleAt - this.firstSampleAt) / 1000 : 0
+    return {
+      samples: this.sampleCount,
+      hz: span > 0 ? (this.sampleCount - 1) / span : 0,
+      fields: { ...this.fieldCounts },
+    }
   }
 
   /** 특정 시점의 구간 이름 — 다음 구간 예고에 쓴다 */

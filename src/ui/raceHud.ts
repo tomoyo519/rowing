@@ -38,6 +38,9 @@ function ema(prev: number, next: number, dt: number, tau: number) {
   return prev + (next - prev) * (1 - Math.exp(-dt / tau))
 }
 
+/** 보트 이름표의 화면 좌표 (CSS px) */
+export interface BoatTag { x: number; y: number }
+
 /** 재미 요소가 미니맵에 올리는 표식. along은 내 보트 기준 앞(+)으로 m */
 export interface ArcadeMarkers {
   /** 파워 구간 시작선(soon) 또는 끝선(active)까지 */
@@ -71,6 +74,8 @@ export class RaceHud {
   private markers: ArcadeMarkers = { zoneAlong: null, zoneActive: false, swanAlong: null }
   /** 고스트 칩·범례의 이름. 친구 고스트면 바뀐다 */
   private ghostLabel = '내 최고'
+  /** 이름표 폭의 절반 (px) — 화면 가장자리에서 잘리지 않게 미는 데 쓴다 */
+  private tagHalfWidth = new Map<string, number>()
 
   constructor() {
     this.buildGaugeTicks()
@@ -157,6 +162,41 @@ export class RaceHud {
   /** 미니맵 표식 — 매 프레임 arcade.ts가 갱신한다 */
   setMarkers(markers: ArcadeMarkers) {
     this.markers = markers
+  }
+
+  /**
+   * 보트 머리 위 이름표 — '목표 페이스'(페이스 보트)·'내 최고'(고스트)·라이벌 이름.
+   * 화면에 보트가 둘일 때 어느 쪽이 따라가야 할 목표인지 바로 읽힌다. 자리는 view.actorTags()가 준다.
+   * transform만 바꾸므로 레이아웃을 다시 잡지 않는다.
+   */
+  setBoatTags(tags: { pace: BoatTag | null; ghost: BoatTag | null; rival: BoatTag | null }, rivalName: string | null) {
+    this.placeTag('tag-pace', tags.pace, '목표 페이스')
+    this.placeTag('tag-ghost', tags.ghost, this.ghostLabel)
+    this.placeTag('tag-rival', tags.rival, rivalName ?? '라이벌')
+  }
+
+  private placeTag(id: string, at: BoatTag | null, label: string) {
+    const el = $(id)
+    const shown = at !== null
+    if (this.cls.get(id) !== (shown ? 'on' : 'off')) {
+      this.cls.set(id, shown ? 'on' : 'off')
+      el.hidden = !shown
+    }
+    if (!at) return
+    if (this.text.get(id) !== label) {
+      this.setText(id, label)
+      // 글자가 바뀔 때만 폭을 잰다 (매 프레임 재면 레이아웃을 다시 잡는다)
+      this.tagHalfWidth.set(id, el.offsetWidth / 2)
+    }
+    // 보트가 화면 가장자리에 걸려도 이름표는 잘리지 않게 안쪽으로 민다
+    const half = this.tagHalfWidth.get(id) ?? 40
+    const x = Math.max(half + 6, Math.min(window.innerWidth - half - 6, at.x))
+    el.style.transform = `translate3d(${x.toFixed(1)}px, ${at.y.toFixed(1)}px, 0) translate(-50%, -100%)`
+  }
+
+  /** 레이스 화면을 떠날 때 이름표를 치운다 */
+  hideBoatTags() {
+    this.setBoatTags({ pace: null, ghost: null, rival: null }, null)
   }
 
   /** 레이스 중 목표 페이스가 바뀌면 페이스 보트의 예상 완주 거리, 곧 결승선이 옮겨진다 */

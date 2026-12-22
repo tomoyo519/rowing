@@ -490,6 +490,16 @@
     .hud.split .arcade-rail { top: calc(var(--safe-t) + 132px + 30vh + 10px); }
   }
 
+  /* ── 보트 이름표 ── 회색 페이스 보트엔 '목표 페이스', 금색 고스트엔 '내 최고'. 색만으로 구분하지 않고 글자를 붙인다.
+     자리는 3D 좌표를 투영해 transform으로만 옮긴다 (레이아웃 없음) */
+  .boat-tag {
+    position: absolute; left: 0; top: 0; pointer-events: none; z-index: 1; white-space: nowrap;
+    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: #fff;
+    background: rgba(6,13,20,.66); border: 1px solid rgba(255,255,255,.22); will-change: transform;
+  }
+  .boat-tag.ghost { color: var(--gold); border-color: rgba(255,182,72,.45); }
+  .boat-tag.rival { color: #ffb0a3; border-color: rgba(255,98,82,.4); }
+
   /* ── 뒤 보기 (클래식·추월) ── 페이스 보트·내 최고·지나간 라이벌이 뒤에 있을 때만 켜진다 (view.ts setMirror).
      visibility로만 숨겨 꺼져 있어도 자리를 잴 수 있다. 코스 띠 아래 가운데, 안쪽은 비어 있고 3D가 그 자리에 그려진다 */
   .mirror-view {
@@ -716,6 +726,67 @@
     100% { transform: scale(.9); opacity: .55; }
   }
 
+
+  /* ── 로잉 전 운동 (src/ui/prepScreen.ts) ──
+     코스 선택의 칩 두 줄(스쿼트·코어)과, 2m 밖에서 읽는 큰 숫자 하나짜리 안내 화면 */
+  .prep-pick { margin-bottom: 28px; max-width: 720px; }
+  .prep-row { display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .prep-row > span { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .prep-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .prep-chip {
+    padding: 10px 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
+    font-size: 14px; font-weight: 600; font-family: var(--num); transition: border-color .15s, box-shadow .15s;
+  }
+  .prep-chip.sel { border-color: var(--accent-2); background: var(--panel-2); box-shadow: 0 0 0 3px rgba(53,194,165,.16); }
+  .prep-hint { text-align: left; margin: 10px 0 0; }
+
+  #screen-prep { background: var(--bg); }
+  .prep-run, .prep-done {
+    flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center;
+    padding: calc(var(--safe-t) + 18px) 24px calc(var(--safe-b) + 20px); gap: 14px;
+  }
+  .prep-run[hidden], .prep-done[hidden] { display: none; }
+  .prep-top { width: 100%; max-width: 860px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; }
+  .prep-progress { font-size: 13px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .prep-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.10); overflow: hidden; }
+  .prep-bar i { display: block; height: 100%; background: var(--accent-2); transform-origin: left; transform: scaleX(0); transition: transform .4s linear; }
+  .prep-main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
+  .prep-name { font-size: clamp(30px, 5vh, 46px); font-weight: 800; letter-spacing: -.02em; }
+  .prep-note { font-size: 15px; color: var(--muted); min-height: 22px; max-width: 640px; line-height: 1.45; }
+  .prep-ring-wrap { position: relative; width: min(46vh, 70vw, 400px); aspect-ratio: 1; display: grid; place-items: center; margin: 6px 0; }
+  .prep-ring-svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+  .prep-ring-svg circle { fill: none; stroke-width: 5; }
+  .prep-ring-svg .bg { stroke: rgba(255,255,255,.10); }
+  .prep-ring-svg .fg { stroke: var(--accent-2); stroke-linecap: round; stroke-dasharray: 1 1; stroke-dashoffset: 1; transition: stroke-dashoffset .25s linear; }
+  .prep-count { display: flex; flex-direction: column; align-items: center; line-height: 1; }
+  .prep-num { font-size: min(24vh, 36vw, 210px); font-weight: 800; letter-spacing: -.04em; transform-origin: 50% 60%; }
+  .prep-num.bump { animation: beat-pop .16s cubic-bezier(.2,.9,.3,1); }
+  .prep-of { font-size: clamp(18px, 3vh, 26px); color: var(--muted); font-weight: 700; margin-top: 6px; }
+  .prep-next { font-size: 14px; color: var(--muted); min-height: 20px; }
+  /* 휴식·준비는 강도색(주황)으로, 버티기는 그대로 — 지금이 쉬는 시간인지 색과 글자 둘 다로 안다 */
+  .prep-run[data-kind="rest"] .prep-ring-svg .fg { stroke: var(--int-2); }
+  .prep-run[data-kind="rest"] .prep-name { color: var(--int-1); }
+  .prep-run.paused .prep-num { opacity: .45; }
+  .prep-ctl { width: 100%; max-width: 560px; display: grid; gap: 10px; }
+  .prep-tempo { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; }
+  .prep-tempo span { font-size: 14px; font-weight: 700; text-align: center; min-width: 96px; }
+  .prep-btns { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 10px; }
+  .prep-mini { padding: 14px 10px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); font-size: 15px; font-weight: 700; }
+  .prep-mini:active { transform: scale(.97); }
+  .prep-run:not([data-kind="reps"]) .prep-tempo, .prep-run:not([data-kind="reps"]) .prep-adj { visibility: hidden; }
+  .prep-skip { justify-self: center; color: var(--muted); }
+  .prep-done { justify-content: center; text-align: center; gap: 12px; }
+  .prep-done h1 { font-size: 34px; margin: 0; }
+  .prep-done p { color: var(--muted); font-size: 17px; margin: 0; }
+  .prep-done-coins { font-size: 22px; font-weight: 800; color: var(--gold); font-family: var(--num); }
+  .prep-done .btn { max-width: 420px; }
+  .prep-done-tip { font-size: 13px; color: var(--muted); max-width: 420px; line-height: 1.5; }
+  @media (max-height: 620px) {
+    .prep-ring-wrap { width: min(38vh, 60vw); }
+    .prep-num { font-size: min(20vh, 30vw); }
+    .prep-run, .prep-done { gap: 8px; padding-top: calc(var(--safe-t) + 10px); padding-bottom: calc(var(--safe-b) + 10px); }
+  }
+
   /* ── 기록 ── */
   #screen-history .pad { overflow-y: auto; -webkit-overflow-scrolling: touch; max-width: 760px; margin: 0 auto; width: 100%; }
   .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 26px; }
@@ -939,6 +1010,12 @@
     <h1>makeRowing</h1>
     <p class="sub">FTMS 로잉머신을 연결하고 코스를 저어보세요.</p>
     <div class="build-stamp" id="build-stamp" aria-label="빌드 버전"></div>
+    <!-- 옛 배포 주소(chatgpt.site)에서 열었을 때만 보인다 (main.ts) -->
+    <section class="no-ble card" id="old-host" hidden>
+      <b>이 주소는 옛 주소입니다</b>
+      <p>여기는 직접 다시 배포해야만 바뀝니다. 고친 내용이 바로 반영되는 주소는 <span class="no-ble-url">rowing-eight.vercel.app</span> 입니다. 기록은 주소마다 따로 저장됩니다.</p>
+      <button class="btn" id="old-host-go" type="button">새 주소로 이동</button>
+    </section>
     <!-- Web Bluetooth가 없는 브라우저에서만 보인다 (main.ts) -->
     <section class="no-ble card" id="no-ble" hidden>
       <b id="no-ble-title">이 브라우저에서는 로잉머신에 연결할 수 없습니다</b>
@@ -981,6 +1058,15 @@
       <button class="hr-btn" id="btn-hr" type="button">연결</button>
     </div>
 
+
+    <!-- 로잉 전 운동: 고르면 시작을 눌렀을 때 운동 안내가 먼저 나온다 (main.ts renderPrepPick → ui/prepScreen.ts) -->
+    <h2>로잉 전 운동</h2>
+    <div class="prep-pick" id="prep-pick">
+      <div class="prep-row"><span>스쿼트</span><div class="prep-chips" id="prep-squats" role="group" aria-label="스쿼트 개수"></div></div>
+      <div class="prep-row"><span>코어</span><div class="prep-chips" id="prep-core" role="group" aria-label="코어 운동"></div></div>
+      <p class="tier-hint prep-hint" id="prep-hint"></p>
+    </div>
+
     <h2>목표 페이스</h2>
     <div class="tiers" id="tiers"></div>
     <p class="tier-hint" id="tier-hint"></p>
@@ -1003,12 +1089,55 @@
   </div>
 </section>
 
+<!-- ───────── 로잉 전 운동 ───────── -->
+<section id="screen-prep" class="screen">
+  <div class="prep-run" id="prep-run" data-kind="rest">
+    <div class="prep-top">
+      <span class="prep-progress num" id="prep-progress">0 / 0</span>
+      <div class="prep-bar"><i id="prep-bar-fill"></i></div>
+      <button class="icon-btn" id="prep-quit" type="button" title="여기서 끝내기" aria-label="준비 운동 여기서 끝내기">✕</button>
+    </div>
+    <div class="prep-main">
+      <div class="prep-name" id="prep-name">준비</div>
+      <div class="prep-note" id="prep-note"></div>
+      <div class="prep-ring-wrap">
+        <svg class="prep-ring-svg" viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="46"/><circle class="fg" id="prep-ring" cx="50" cy="50" r="46" pathLength="1"/></svg>
+        <div class="prep-count"><span class="prep-num num" id="prep-num" aria-live="off">0</span><span class="prep-of num" id="prep-of"></span></div>
+      </div>
+      <div class="prep-next" id="prep-next"></div>
+    </div>
+    <div class="prep-ctl">
+      <div class="prep-tempo" role="group" aria-label="박자 조절">
+        <button class="prep-mini" id="prep-slower" type="button">− 느리게</button>
+        <span class="num" id="prep-tempo">분당 30회</span>
+        <button class="prep-mini" id="prep-faster" type="button">빠르게 +</button>
+      </div>
+      <div class="prep-btns">
+        <button class="prep-mini prep-adj" id="prep-minus" type="button" aria-label="횟수 하나 빼기">−1</button>
+        <button class="btn" id="prep-pause" type="button">일시정지</button>
+        <button class="prep-mini prep-adj" id="prep-plus" type="button" aria-label="횟수 하나 더하기">+1</button>
+      </div>
+      <button class="link-btn prep-skip" id="prep-skip" type="button">이 동작 건너뛰기</button>
+    </div>
+  </div>
+  <div class="prep-done" id="prep-done" hidden>
+    <h1 id="prep-done-title">준비 운동 완료!</h1>
+    <p id="prep-done-sum"></p>
+    <div class="prep-done-coins" id="prep-done-coins" hidden></div>
+    <button class="btn" id="prep-go" type="button">로잉 시작</button>
+    <button class="btn ghost" id="prep-end" type="button">로잉 없이 끝내기</button>
+    <div class="prep-done-tip">로잉머신에 앉아 발을 묶고 손잡이를 잡은 뒤 누르세요. 카운트다운이 끝나고 노를 저으면 출발합니다.</div>
+  </div>
+</section>
+
 <!-- ───────── 기록 ───────── -->
 <section id="screen-history" class="screen">
   <div class="pad">
     <h1>기록</h1>
     <p class="sub">이 브라우저에 저장됩니다. 브라우저 데이터를 지우면 함께 사라집니다.</p>
     <div class="tiles" id="hist-totals"></div>
+    <!-- 로잉 전 운동 누적 (있을 때만) -->
+    <p class="sub" id="hist-prep" hidden></p>
     <div class="hist-list" id="hist-list"></div>
     <button id="btn-hist-back" class="btn ghost">돌아가기</button>
   </div>
@@ -1094,6 +1223,10 @@
     <div class="danger-veil" id="danger-veil"></div>
     <!-- 상어 모드의 상어 시점 틀. 가로는 왼쪽 절반, 세로는 위쪽 띠. 3D는 이 요소의 자리에 상어 뒤 카메라로 한 번 더 그린다 (view.ts attachSharkView) -->
     <div class="shark-view" id="shark-view" aria-label="상어 시점"><span class="shark-view-k">상어 시점</span></div>
+    <!-- 보트 머리 위 이름표 — 화면에 보트가 둘일 때 어느 쪽이 목표인지 (view.actorTags → raceHud.setBoatTags) -->
+    <div class="boat-tag" id="tag-pace" hidden>목표 페이스</div>
+    <div class="boat-tag ghost" id="tag-ghost" hidden>내 최고</div>
+    <div class="boat-tag rival" id="tag-rival" hidden>라이벌</div>
     <!-- 뒤 보기: 페이스 보트·내 최고·지나간 라이벌이 뒤에 있을 때만 (view.ts) -->
     <div class="mirror-view" id="mirror-view" aria-label="뒤 보기"><span>뒤</span></div>
     <!-- 모드 사건 알림: 상어 경고·물림, 라이벌 버팀·추월 -->
