@@ -1091,7 +1091,20 @@ const SESSION_STEP = 0.1
 /** 프레임 사이가 이보다 길면(앱 전환 등) 그 너머는 세지 않는다 */
 const SESSION_MAX_GAP = 1
 
+/**
+ * 프레임 루프. 한 프레임에서 예외가 나도 다음 프레임은 반드시 예약한다 —
+ * 예외 하나로 루프가 끊기면 화면이 얼어붙고 세션 시계·기록·로그 전송이 전부 멈춘다. 오류는 진단 로그로 서버에 간다.
+ */
 function frame(now: number) {
+  try {
+    frameBody(now)
+  } catch (e) {
+    recordJsError('error', `frame: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`, e instanceof Error ? e.stack : undefined)
+  }
+  requestAnimationFrame(frame)
+}
+
+function frameBody(now: number) {
   const realDt = Math.min(SESSION_MAX_GAP, Math.max(0, (now - last) / 1000))
   // 애니메이션은 튀지 않게 0.1초로 자른다
   const dt = Math.min(0.1, realDt)
@@ -1145,7 +1158,6 @@ function frame(now: number) {
       showSummary()
     }
   }
-  requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
 
