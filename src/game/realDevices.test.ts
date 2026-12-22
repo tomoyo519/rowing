@@ -33,8 +33,10 @@ interface RunResult {
 /**
  * @param hz      콘솔의 알림 주기
  * @param minutes 젓는 시간 (가운데 20초는 쉰다)
+ * @param speed   콘솔이 거리로 드러내는 평균 속도 (m/s). 기본은 목표 2:15 그대로
+ * @param spm     스트로크 레이트
  */
-function ride(console_: Console, hz = 2, minutes = 15, pause = true): RunResult {
+function ride(console_: Console, hz = 2, minutes = 15, pause = true, speed = TRUE_SPEED, spm = SPM): RunResult {
   const s = new Session(steady, TARGET)
   const dt = 1 / hz
   const frame = 1 / 60
@@ -60,9 +62,9 @@ function ride(console_: Console, hz = 2, minutes = 15, pause = true): RunResult 
     if (resting) {
       truth.speed = Math.max(0, truth.speed - 1.2 * dt)      // 플라이휠이 몇 초 돌다 멈춘다
     } else {
-      phase += (SPM / 60) * dt
+      phase += (spm / 60) * dt
       if (phase >= 1) { phase -= 1; truth.strokes++ }
-      truth.speed = strokeSpeed(TRUE_SPEED, phase)
+      truth.speed = strokeSpeed(speed, phase)
     }
     truth.distance += truth.speed * dt
     emit()
@@ -71,11 +73,11 @@ function ride(console_: Console, hz = 2, minutes = 15, pause = true): RunResult 
   return { s, launchDelay: launchedAt ?? Infinity, truth }
 }
 
-/** 화면 스플릿이 실제(목표)와 tolerance 안에 든 초의 비율 — from초부터, 쉬는 구간 앞뒤 45초는 뺀다 */
-function validShare(s: Session, from: number, tolerance = 0.12, minutes = 15) {
+/** 화면 스플릿이 실제(expected)와 tolerance 안에 든 초의 비율 — from초부터, 쉬는 구간 앞뒤 45초는 뺀다 */
+function validShare(s: Session, from: number, tolerance = 0.12, minutes = 15, expected = TARGET) {
   const mid = (minutes * 60) / 2
   const rows = s.track.filter(r => r.t >= from && (r.t < mid - 5 || r.t > mid + 65))
-  const good = rows.filter(r => isFinite(r.split) && Math.abs(r.split - TARGET) / TARGET <= tolerance)
+  const good = rows.filter(r => isFinite(r.split) && Math.abs(r.split - expected) / expected <= tolerance)
   return { share: rows.length ? good.length / rows.length : 0, rows: rows.length }
 }
 
@@ -189,6 +191,87 @@ describe('실기기 흉내: 콘솔 버릇별 15분', () => {
       it(`속도 출처: ${spec.pace === 'device' ? '기기 페이스' : '거리'} (${spec.note})`, () => {
         if (spec.pace === 'device') expect(['pace', 'power']).toContain(m.speedSource)
         else expect(m.speedSource).toBe('distance')
+      })
+    })
+  }
+})
+
+/**
+ * EXCIDER ER (사용자의 실제 로잉머신) — 2026-12-22 요약 화면 스크린샷에서 읽은 버릇:
+ *  - 첫 패킷 16바이트, flags=0x00ff: avgStrokeRate, totalDistance, instantaneousPace, averagePace, instantaneousPower,
+ *    averagePower, resistanceLevel. **스트로크 레이트·스트로크 수가 없다** (bit0 = More Data).
+ *  - 거리는 30분에 9.13km(평균 1:38.6/500m)로 쌓이는데, 순간 페이스 필드는 5:28~10:00+를 오간다 — 거리와 3~6배 어긋난다.
+ * 거리가 스트로크마다 한 덩어리씩 오르는지(횟수 기반 콘솔) 매 패킷 조금씩 오르는지는 아직 모른다 — 둘 다 흘려 본다.
+ */
+const EXCIDER_SPEED = 9130 / 1800          // 5.07 m/s
+const EXCIDER_SPLIT = 500 / EXCIDER_SPEED  // 98.6 s
+const EXCIDER_SPM = 30
+
+/** 순간 페이스 필드: 스크린샷의 곡선처럼 10분+ → 5:28 → 10분+로 천천히 오간다 */
+function exciderPace(t: number) {
+  return Math.round(470 + 150 * Math.cos((t / 900) * Math.PI))
+}
+
+const EXCIDER: Record<string, { make: () => Console; hz: number }> = {
+  '거리가 매 패킷 조금씩 오른다': {
+    hz: 1,
+    make: () => t => ({
+      avgStrokeRate: t.rowing ? EXCIDER_SPM : EXCIDER_SPM - 2, totalDistance: Math.floor(t.distance),
+      instantaneousPace: t.rowing ? exciderPace(t.t) : 0, averagePace: 480, instantaneousPower: t.rowing ? 62 : 0, averagePower: 58, resistanceLevel: 4,
+    }),
+  },
+  '거리가 스트로크마다 한 덩어리씩 오른다 (횟수 기반)': {
+    hz: 1,
+    make: () => {
+      const perStroke = (EXCIDER_SPEED * 60) / EXCIDER_SPM     // 약 10m
+      let base: number | null = null
+      return (t: Truth) => {
+        base ??= t.strokes
+        return {
+          avgStrokeRate: EXCIDER_SPM, totalDistance: 1234 + Math.round((t.strokes - base) * perStroke),
+          instantaneousPace: t.rowing ? exciderPace(t.t) : 0, averagePace: 480, instantaneousPower: t.rowing ? 62 : 0, averagePower: 58, resistanceLevel: 4,
+        }
+      }
+    },
+  },
+  '평균 레이트도 0으로만 온다 (레이트 정보가 전혀 없다)': {
+    hz: 2,
+    make: () => t => ({
+      avgStrokeRate: 0, totalDistance: Math.floor(t.distance),
+      instantaneousPace: t.rowing ? exciderPace(t.t) : 0, averagePace: 0, instantaneousPower: 0, averagePower: 0, resistanceLevel: 4,
+    }),
+  },
+}
+
+describe('EXCIDER ER 흉내 (스트로크 필드 없음 · 페이스가 거리와 3~6배 어긋남)', () => {
+  for (const [name, spec] of Object.entries(EXCIDER)) {
+    describe(name, () => {
+      const { s, launchDelay } = ride(spec.make(), spec.hz, 15, true, EXCIDER_SPEED, EXCIDER_SPM)
+      const m = s.metrics()
+
+      it('젓기 시작하고 8초 안에 출발한다 (스트로크 수가 없어도)', () => {
+        expect(launchDelay).toBeLessThan(8)
+        expect(s.phase).toBe('running')
+      })
+
+      it('화면 페이스는 거리로 잰 값(약 1:39)이고 출발 25초 뒤부터 끝까지 나온다', () => {
+        expect(m.speedSource).toBe('distance')
+        const v = validShare(s, 25, 0.12, 15, EXCIDER_SPLIT)
+        expect(v.rows).toBeGreaterThan(600)
+        expect(v.share).toBeGreaterThan(0.93)
+      })
+
+      it('기록 곡선이 첫 1분부터 있고 5~10분대 값이 섞이지 않는다', () => {
+        const curve = thinCurve(s.track)
+        expect(curve[0]?.t).toBe(0)
+        expect(curve.length).toBeGreaterThanOrEqual(14)
+        expect(curve.every(p => p.split < 130)).toBe(true)
+      })
+
+      it('아바타가 젓는다 — 스트로크 레이트를 어디선가 얻는다', () => {
+        const rows = s.track.filter(r => r.t > 30 && (r.t < 440 || r.t > 520))
+        const rowing = rows.filter(r => r.spm >= 16 && r.spm <= 40)
+        expect(rowing.length / rows.length).toBeGreaterThan(0.95)
       })
     })
   }

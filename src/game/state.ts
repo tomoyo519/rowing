@@ -40,7 +40,19 @@ export const RECENT_STROKE_MS = 4500
  * 스트로크 수를 싣기는 하는데 올리지 않고(늘 0) 페이스도 못 믿을 값인 콘솔의 안전망 — 이게 없으면 그런 기기는 영영 출발하지 못한다.
  * 시험 삼아 한 번 당긴 뒤 플라이휠이 관성으로 더하는 거리(대개 10m 안쪽)보다는 길어야 한다.
  */
-export const ARMED_DISTANCE_FALLBACK = 25
+export const ARMED_DISTANCE_FALLBACK = 15
+/**
+ * 거리가 '계단식'으로 오르는 콘솔 — 스트로크마다(또는 2초에 한 번씩) 몇 m를 한꺼번에 올린다.
+ * 최근 거리 변화들의 간격 중앙값이 이보다 길고(ms) 한 번에 오르는 양의 중앙값이 이보다 크면(m) 계단식으로 본다.
+ * 계단식이면 3초 창으로 재면 안 된다: 창에 계단이 하나 들어오느냐 둘 들어오느냐로 속도가 두 배씩 튄다.
+ * 계단의 모서리끼리(거리가 바뀐 시각끼리) 재면 정확하다.
+ */
+export const STEP_MIN_INTERVAL_MS = 1200
+export const STEP_MIN_METERS = 3
+/** 계단식일 때 속도를 재는 구간: 최근 모서리 이만큼 (계단 4개 = 스트로크 4번) */
+const STEP_SPEED_EDGES = 4
+/** 스트로크 레이트·횟수를 전혀 안 주는 기기에서, 이만큼 샘플을 본 뒤부터 대신할 레이트를 만들어 쓴다 */
+const STROKE_FALLBACK_AFTER_SAMPLES = 4
 /** 출발 대기 중 이만큼(초) 아무 패킷도 없으면 안내를 바꾼다. 가만히 있을 때 조용한 콘솔이 있어 달릴 때(8초)보다 길다. */
 export const ARMED_QUIET_AFTER = 20
 /**
@@ -250,6 +262,12 @@ export class Session {
   /** 평활한 기기 속도 (m/s) — 버린 페이스를 다시 믿을지 볼 때 쓴다 */
   private reportedSmooth: number | null = null
   private reportedSmoothAt: number | null = null
+  /** 기기 거리가 바뀐 순간들 (최근 8개) — 계단식 거리의 속도와 스트로크 박자를 여기서 읽는다 */
+  private distanceEdges: { at: number; d: number }[] = []
+  /** 계단식 거리에서 모서리끼리 잰 속도 (m/s). 계단식이 아니거나 아직 못 쟀으면 null */
+  private edgeSpeed: number | null = null
+  /** 스트로크 필드가 없는 기기에서 거리 계단을 스트로크로 센 수 */
+  private syntheticStrokes = 0
   private paceDistrusted = false
   private speedSource: SpeedSource = 'none'
   /** 로잉머신과 별개로 연결한 심박 센서의 마지막 값. 기기 FTMS 심박보다 우선한다. */
@@ -361,13 +379,79 @@ export class Session {
     const log = this.distanceLog
     const last = log[log.length - 1]
     if (last && (d < last.d - 5 || s.at < last.at)) log.length = 0
+    if (last && (d < last.d - 5 || s.at < last.at)) { this.distanceEdges.length = 0; this.edgeSpeed = null }
     log.push({ at: s.at, d })
     // 창보다 오래된 샘플은 버리되, 창의 바깥 경계 하나는 남겨 창이 늘 4초 가까이 되게 한다
     while (log.length > 2 && s.at - log[1]!.at >= DISTANCE_WINDOW_MS) log.shift()
+
+    // 거리가 바뀐 순간(모서리)을 모은다
+    const edges = this.distanceEdges
+    const lastEdge = edges[edges.length - 1]
+    if (!lastEdge || d !== lastEdge.d) {
+      edges.push({ at: s.at, d })
+      if (edges.length > 8) edges.shift()
+      // 계단식이면 모서리끼리 잰다 — 계단 수와 그 사이 시간이 정확히 맞아떨어진다
+      if (this.distanceIsStepwise()) {
+        const from = edges[Math.max(0, edges.length - 1 - STEP_SPEED_EDGES)]!
+        const to = edges[edges.length - 1]!
+        this.edgeSpeed = to.at > from.at ? (to.d - from.d) / ((to.at - from.at) / 1000) : null
+      } else {
+        this.edgeSpeed = null
+      }
+    }
+    if (this.edgeSpeed !== null) {
+      // 마지막 계단 뒤로 계단 두 번 걸릴 시간이 지나도록 조용하면 멈춘 것이다 — 아래 창 계산이 0으로 내려가게 둔다
+      const quietFor = s.at - edges[edges.length - 1]!.at
+      if (quietFor <= 2 * this.medianEdgeInterval()) return this.edgeSpeed
+    }
+
     const first = log[0]!
     const span = (s.at - first.at) / 1000
     if (span * 1000 < DISTANCE_WINDOW_MIN_MS) return null
     return (d - first.d) / span
+  }
+
+  /** 최근 거리 변화들의 간격 중앙값 (ms). 모서리가 둘 미만이면 0 */
+  private medianEdgeInterval(): number {
+    const e = this.distanceEdges
+    if (e.length < 2) return 0
+    const gaps = e.slice(1).map((x, i) => x.at - e[i]!.at).sort((a, b) => a - b)
+    return gaps[gaps.length >> 1]!
+  }
+
+  /** 기기 거리가 계단식으로 오르는지 — 최근 모서리 넷 이상에서 간격과 한 계단의 크기를 본다 */
+  private distanceIsStepwise(): boolean {
+    const e = this.distanceEdges
+    if (e.length < 4) return false
+    const steps = e.slice(1).map((x, i) => x.d - e[i]!.d).sort((a, b) => a - b)
+    return this.medianEdgeInterval() >= STEP_MIN_INTERVAL_MS && steps[steps.length >> 1]! >= STEP_MIN_METERS
+  }
+
+  /**
+   * 스트로크 레이트·횟수를 전혀 안 주는 기기(EXCIDER ER: 평균 레이트만 준다)에서 아바타·콤보·박자가 죽지 않게
+   * 대신할 값을 만든다. 믿을 만한 순서대로:
+   *  1) 거리가 계단식이면 계단 하나가 스트로크 하나다 — 횟수로 세어 넘기면 박자와 위상이 실제 스트로크에 맞는다
+   *  2) 평균 스트로크 레이트 필드 (세션 평균이라 느리게 따라오지만 박자는 맞다)
+   *  3) 아무것도 없으면 속도에서 그럴듯한 레이트를 만든다 (2:15에 24, 1:40에 28spm쯤)
+   * 멈췄으면 0을 넘긴다.
+   */
+  private feedStrokeFallback(s: RowerSample, speed: number, distanceChanged: boolean, moving: boolean, stopped: boolean) {
+    if (this.fieldCounts.strokeRate > 0 || this.fieldCounts.strokeCount > 0) return
+    if (this.sampleCount < STROKE_FALLBACK_AFTER_SAMPLES) return
+    if (stopped || speed < 0.8) {
+      this.stroke.onSample(0, undefined, s.at, false)
+      return
+    }
+    if (this.distanceIsStepwise()) {
+      if (distanceChanged) this.syntheticStrokes++
+      this.stroke.onSample(undefined, this.syntheticStrokes, s.at, moving)
+      return
+    }
+    const avg = s.avgStrokeRate
+    const rate = avg !== undefined && avg >= 10 && avg <= 60
+      ? avg
+      : Math.min(34, Math.max(16, 14 + speed * 2.8))
+    this.stroke.onSample(rate, undefined, s.at, moving)
   }
 
   /**
@@ -735,6 +819,9 @@ export class Session {
     // 붙들린 pace 패킷이 오는 것만으로도 새 가속으로 오판한다. 충분히 오래 0이 이어져
     // 실제 정지로 확정됐을 때만 0을 기준으로 삼는다.
     this.lastReportedSpeed = reported !== null ? reported : explicitlyStopped ? 0 : this.lastReportedSpeed
+    if (s.strokeRate === undefined && s.strokeCount === undefined) {
+      this.feedStrokeFallback(s, speed, distanceChanged, strokeAdvanced || distanceAdvanced, explicitlyStopped || this.stoppedForStagnation)
+    }
   }
 
   update(dt: number) {
