@@ -266,8 +266,10 @@ window.setTimeout(async () => {
 // 화면이 가려지거나 닫히는 순간 레이스 중이면 궤적을 보낸다 (fetch는 끊기므로 sendBeacon)
 function beaconIfRiding(reason: string) {
   if (!AUTO_DIAG || !session || session.phase === 'idle' || session.phase === 'finished') return
-  if (Date.now() - uplink.lastAttemptAt < 15_000) return
-  uplink.beacon(diagBody(reason), reason)
+  const body = diagBody(reason)
+  // 방금(15초 안) 보냈으면 보관함에만 넣는다 — 화면을 껐다 켤 때마다 서버에 쌓이지 않게. 못 보낸 꼬리는 다음에 열 때 올라간다
+  if (Date.now() - uplink.lastAttemptAt < 15_000) uplink.stash(body, reason)
+  else uplink.beacon(body, reason)
 }
 window.addEventListener('pagehide', () => beaconIfRiding('pagehide'))
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') beaconIfRiding('hidden') })
