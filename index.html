@@ -40,6 +40,8 @@
     --safe-r: env(safe-area-inset-right, 0px);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  /* hidden 속성은 어떤 display 규칙보다 우선한다 — .btn { display: block }이 hidden을 덮어 버튼이 그대로 보였다 */
+  [hidden] { display: none !important; }
   html, body {
     margin: 0; height: 100%; overflow: hidden;
     background: var(--bg); color: var(--text);
