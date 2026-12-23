@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { COURSES, courseById } from '../game/courses'
 import { profileSections } from '../game/profile'
 import {
-  buildSplitChart, deltaChipHtml, niceSplitDomain, profileStripSvg, signedSeconds, sparklineSvg,
+  buildSplitChart, buildTrendChart, deltaChipHtml, niceDistanceDomain, niceSplitDomain, profileStripSvg, signedSeconds, sparklineSvg,
 } from './charts'
+import type { CourseTrend } from '../game/progress'
 
 const sprint = courseById('thames-sprint-20')
 const steady = courseById('henley-steady-30')
@@ -99,6 +100,103 @@ describe('스플릿 추이 차트', () => {
     expect(m.html).toContain('class="hlegend"')
     expect(m.html).toContain('내 스플릿')
     expect(m.html).toContain('목표')
+  })
+})
+
+describe('스플릿 축 눈금 — 범위가 넓어도 글자가 겹치지 않는다', () => {
+  it('눈금 칸은 여덟을 넘지 않는다', () => {
+    for (const [lo, hi] of [[131, 142], [120, 199], [98, 104], [328, 600], [95, 480], [60, 599], [200, 201]] as const) {
+      const d = niceSplitDomain(lo, hi)
+      expect((d.hi - d.lo) / d.step).toBeLessThanOrEqual(8)
+      expect(d.lo).toBeLessThanOrEqual(lo)
+      expect(d.hi).toBeGreaterThanOrEqual(hi)
+      expect(d.lo % d.step).toBe(0)
+    }
+  })
+
+  it('기기가 5:28~10:00 같은 페이스를 보낸 세션도 1분 눈금 다섯 칸으로 그린다', () => {
+    expect(niceSplitDomain(326, 598)).toEqual({ lo: 300, hi: 600, step: 60 })
+    // 30분 동안 5:28에서 9:58까지 흩어진 곡선 (실기기 스크린샷의 범위)
+    const wide = Array.from({ length: 30 }, (_, i) => ({ t: i * 60, split: 328 + ((i * 37) % 270) }))
+    const m = buildSplitChart({ id: 'w', curve: wide, baseSplit: 115, course: steady, durationSec: 1800, width: 520 })!
+    // 세로축 글자: 가로축 시각(0:00 포함)과 가장 빠른 지점 표기를 빼고 센다
+    const yLabels = (m.html.match(/class="htick num" x="40"/g) ?? []).length
+    expect(yLabels).toBeLessThanOrEqual(9)
+    const gap = (140 - 14 - 24) / ((m.hi - m.lo) / m.step)
+    expect(gap * (((m.hi - m.lo) / m.step) > 7 ? 2 : 1)).toBeGreaterThanOrEqual(12)   // 글자 사이 12px 이상
+  })
+})
+
+describe('같은 코스 최근 기록 추이', () => {
+  const trend = (distances: number[], bestAt: number): CourseTrend => ({
+    points: distances.map((distance, i) => ({
+      id: `p${i}`, date: `2026-12-${String(10 + i).padStart(2, '0')}`, distance, avgSplit: (500 * 1800) / distance,
+      today: i === distances.length - 1, best: i === bestAt,
+    })),
+    deltaPrev: 0, deltaAvg: 0, avgOf: distances.length - 1, rank: 1, count: distances.length,
+  })
+
+  it('점이 하나뿐이면 그리지 않는다', () => {
+    expect(buildTrendChart(trend([9000], 0), 520)).toBeNull()
+  })
+
+  it('오늘은 원, 지난 최고는 마름모 — 모양으로도 구분된다', () => {
+    const m = buildTrendChart(trend([8900, 9240, 9000, 9130], 1), 520)!
+    expect((m.html.match(/class="tr-dot today"/g) ?? []).length).toBe(1)
+    expect((m.html.match(/<path class="tr-dot best"/g) ?? []).length).toBe(1)
+    expect((m.html.match(/<circle class="tr-dot" /g) ?? []).length).toBe(2)
+  })
+
+  it('값은 오늘과 지난 최고에만 적고, 나머지는 표가 맡는다', () => {
+    const m = buildTrendChart(trend([8900, 9240, 9000, 9130], 1), 520)!
+    const labels = [...m.html.matchAll(/class="hlabel num"[^>]*>([^<]+)</g)].map(x => x[1])
+    expect(labels).toEqual(['9.24 지난 최고', '9.13'])
+    expect((m.html.match(/<tr><td>/g) ?? []).length).toBe(4)
+    expect(m.html).toContain('<td>오늘</td><td>9.13 km</td>')
+  })
+
+  it('오늘이 최고면 표기는 하나다', () => {
+    const m = buildTrendChart(trend([8900, 9000, 9130], 2), 520)!
+    const labels = [...m.html.matchAll(/class="hlabel num"[^>]*>([^<]+)</g)].map(x => x[1])
+    expect(labels).toEqual(['9.13 최고'])
+    expect(m.html).not.toContain('tr-dot best')
+  })
+
+  it('모든 점이 그림 안에 있고 세로축은 기록 범위에 맞춘다 (0에서 시작하지 않는다)', () => {
+    const m = buildTrendChart(trend([8900, 9240, 9000, 9130], 1), 520)!
+    for (const p of m.points) {
+      expect(p.x).toBeGreaterThan(m.plot.l)
+      expect(p.x).toBeLessThan(m.plot.W - m.plot.r)
+      expect(p.y).toBeGreaterThanOrEqual(m.plot.t)
+      expect(p.y).toBeLessThanOrEqual(m.plot.H - m.plot.b)
+    }
+    expect(m.lo).toBeGreaterThan(8000)
+    expect(m.lo).toBeLessThanOrEqual(8900)
+    expect(m.hi).toBeGreaterThanOrEqual(9240)
+    // 멀리 간 날이 위에 있다
+    expect(m.points[1]!.y).toBeLessThan(m.points[0]!.y)
+  })
+
+  it('거리 축 눈금은 넷을 넘지 않는다', () => {
+    for (const [lo, hi] of [[8860, 9280], [8990, 9010], [3000, 9500], [120, 180]] as const) {
+      const d = niceDistanceDomain(lo, hi)
+      expect((d.hi - d.lo) / d.step).toBeLessThanOrEqual(4)
+      expect(d.lo).toBeLessThanOrEqual(lo)
+      expect(d.hi).toBeGreaterThanOrEqual(hi)
+    }
+  })
+
+  it('칸마다 눌러 읽는 자리가 있다', () => {
+    const m = buildTrendChart(trend([8900, 9240, 9000, 9130], 1), 520)!
+    expect((m.html.match(/class="tr-hit"/g) ?? []).length).toBe(4)
+  })
+
+  it('좁으면 날짜는 처음과 오늘만 적는다', () => {
+    const narrow = buildTrendChart(trend([8900, 8950, 9000, 9050, 9100, 9150, 9200, 9130], 6), 240)!
+    const dates = [...narrow.html.matchAll(/class="htick num( today)?" x="[\d.]+" y="125"[^>]*>([^<]+)</g)].map(x => x[2])
+    expect(dates).toEqual(['12/10', '오늘'])
+    const wide = buildTrendChart(trend([8900, 9000, 9130], 2), 520)!
+    expect([...wide.html.matchAll(/class="htick num( today)?" x="[\d.]+" y="125"[^>]*>([^<]+)</g)].map(x => x[2])).toEqual(['12/10', '12/11', '오늘'])
   })
 })
 

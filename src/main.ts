@@ -8,7 +8,7 @@ import { Session, BASE_SPLIT_MIN, BASE_SPLIT_MAX, BASE_SPLIT_STEP, type Metrics,
 import { HeartRateSensor } from './ble/heartRate'
 import { describeRowerData } from './ble/rowerData'
 import { buildFeedback } from './game/feedback'
-import { saveRecord, thinCurve, personalBest, loadHistory, type SessionRecord } from './game/history'
+import { saveRecord, thinCurve, personalBest, loadHistory, lifetimeTotals, type SessionRecord } from './game/history'
 import { FeedbackModal } from './ui/feedbackModal'
 import { renderHistory } from './ui/historyScreen'
 import { RaceHud } from './ui/raceHud'
@@ -40,9 +40,11 @@ import {
 import { PrepScreen } from './ui/prepScreen'
 import { PrepCues } from './audio/prepCues'
 import { mountNoteBox, renderJournal } from './ui/journalScreen'
-import { loadJournal } from './game/journal'
+import { dayMarks, dayTitle, loadJournal } from './game/journal'
 import { loadPrepLog } from './game/prep'
 import { kstDateKey } from './game/daily'
+import { buildBoost, type BoostModel } from './game/progress'
+import { animateBoost, countUp, renderBoost } from './ui/summaryBoost'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -1370,7 +1372,8 @@ function showSummary() {
   const km = (m.distance / 1000).toFixed(2)
   const minutes = Math.max(1, Math.round(m.elapsed / 60))
   const gapM = Math.abs(Math.round(m.gap))
-  const effort = `<b>${minutes}분</b> 동안 <b>${km}km</b>를 저었어요. 끝까지 해낸 것 자체가 오늘의 승리예요.`
+  // 중간에 그만둔 날에 '끝까지 해냈다'고 하면 빈말이 된다 — 그날은 앉아서 저은 것을 알아봐 준다
+  const effort = `<b>${minutes}분</b> 동안 <b>${km}km</b>를 저었어요. ${completed ? '끝까지 해낸 것 자체가 오늘의 승리예요.' : '오늘도 자리에 앉아 노를 잡은 것부터가 승리예요.'}`
   const lines = [
     m.shark
       ? (m.shark.caught === 0
@@ -1403,22 +1406,19 @@ function showSummary() {
       ? `친구 <b>${friendName}</b>보다 <b>${Math.round(diff)}m</b> 앞서 들어왔어요. 링크를 돌려주면 설욕전이 시작돼요.`
       : `친구 <b>${friendName}</b>까지 <b>${Math.abs(Math.round(diff))}m</b>. 다음엔 따라잡을 거예요.`)
   }
+  // 못 미친 만큼과 연장은 아래 '다음 목표'·배지가 말한다 — 여기서는 넘었을 때만 한 줄 보탠다
   if (prevBest && completed) {
     const diff = m.distance - prevBest.distance
-    lines.push(
-      diff >= 0
-        ? `내 최고 기록을 <b>${Math.round(diff)}m</b> 넘었어요. 새 기록 달성!`
-        : `최고 기록까지 <b>${Math.abs(Math.round(diff))}m</b>만 더 가면 돼요. 손에 잡히는 거리예요.`,
-    )
-    if (diff >= 0) { newRecord = true; $('sum-title').textContent = '새 최고 기록!' }
-  } else if (completed && !prevBest) {
+    if (diff >= 0) {
+      lines.push(`내 최고 기록을 <b>${Math.round(diff)}m</b> 넘었어요. 새 기록 달성!`)
+      newRecord = true
+      $('sum-title').textContent = '새 최고 기록!'
+    }
+  } else if (completed && !personalBest(s.course.id)) {
+    // 친구 고스트와 탔어도 내 기록이 있으면 첫 완주가 아니다 — 내 기록 목록으로 판단한다 (아직 저장 전이다)
     lines.push('이 코스 첫 완주예요. 다음부터는 오늘의 내가 옆 레인에서 함께 달려요.')
   }
   $('screen-summary').classList.toggle('pb', newRecord)
-
-  if (extra) {
-    lines.push(`이어서 <b>${Math.round(extra.seconds / 60)}분</b> 더 저어 <b>${(extra.distance / 1000).toFixed(2)}km</b>를 보탰어요. 끝나고도 더 탄 날이에요.`)
-  }
   $('sum-verdict').innerHTML = lines.join('<br>')
 
   const n = baseTrack.length
@@ -1427,6 +1427,7 @@ function showSummary() {
 
   // 아주 짧게 끝난 세션은 기록으로 남기지 않는다 (실수로 시작한 경우)
   let savedRecord: SessionRecord | null = null
+  const lifetimeBefore = lifetimeTotals()
   if (m.elapsed >= 60 && m.distance > 50) {
     const rec: SessionRecord = {
       id: `${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
@@ -1461,9 +1462,33 @@ function showSummary() {
   const prepDone = pendingPrep
   pendingPrep = null
 
+  // 배지·레벨·이번 주·다음 목표·같은 코스 추이 — 저장된 기록에서 계산한다. 저장하지 않은 짧은 세션엔 없다
+  let boost: BoostModel | null = null
+  if (savedRecord) {
+    try {
+      const history = loadHistory()
+      boost = buildBoost({
+        rec: savedRecord, history, marks: dayMarks(history, loadPrepLog(), loadJournal()), today: kstDateKey(),
+        lifetimeBefore, lifetimeAfter: lifetimeTotals(history), track: baseTrack,
+      })
+    } catch (e) {
+      // 동기부여 블록이 요약 전체를 막으면 안 된다 — 기록·차트는 그대로 보여 준다
+      recordJsError('error', `summary-boost: ${e instanceof Error ? e.message : String(e)}`, e instanceof Error ? e.stack : undefined)
+    }
+  }
+  // 제목은 그날 가장 큰 소식 하나 — 날마다 같은 '완주 성공!'이면 금방 닳는다
+  if (boost && $('sum-title').textContent === '완주 성공!') {
+    if (boost.level.leveledUp) $('sum-title').textContent = `레벨 업! Lv.${boost.level.after.level}`
+    else if (boost.streak >= 3) $('sum-title').textContent = `연속 ${boost.streak}일째 완주!`
+  }
+  const boostHosts = { badges: $('sum-badges'), progress: $('sum-progress'), trend: $('sum-trend') }
+  const totalMeters = m.distance + (extra?.distance ?? 0)
+  renderBoost(boostHosts, boost, totalMeters)
+  $('sum-when').textContent = `${dayTitle(kstDateKey())} · ${Math.max(1, Math.round(final.elapsed / 60))}분 로잉`
+
   // 거리는 한 번만 크게 — 나머지는 타일. 비교는 칩으로 (글리프 + 글자, 색만으로 뜻을 나르지 않는다)
   // 큰 숫자는 오늘 저은 전부(연장 포함). 코스 기록과 연장을 아래에 나눠 적는다
-  $('sum-dist').textContent = ((m.distance + (extra?.distance ?? 0)) / 1000).toFixed(2)
+  $('sum-dist').textContent = (totalMeters / 1000).toFixed(2)
   $('sum-course').textContent = `${s.course.name} · ${s.course.venue.location}${s.mode !== 'classic' ? ` · ${gameModeById(s.mode).label}` : ''}`
     + (extra ? ` · 코스 ${(m.distance / 1000).toFixed(2)} km + 연장 ${(extra.distance / 1000).toFixed(2)} km` : '')
   const chips = m.shark
@@ -1477,24 +1502,24 @@ function showSummary() {
         deltaChipHtml(m.rival.gap, 'm', `${m.rival.name} 대비`),
       ]
       : [deltaChipHtml(m.gap, 'm', '페이스 보트 대비')]
-  if (isFinite(m.avgSplit) && m.distance > 50) chips.push(deltaChipHtml(m.avgSplit - s.baseSplit, 's', '목표 스플릿 대비', false))
-  if (prevBest && completed) chips.push(deltaChipHtml(m.distance - prevBest.distance, 'm', '내 최고 대비'))
+  // 목표 스플릿 대비는 페이스 보트와 같은 말이라 '평균 스플릿' 타일로 내렸고, 내 최고 대비는 배지(넘었을 때)와 다음 목표(못 미쳤을 때)가 말한다
   if (friendName && s.ghost && completed) chips.push(deltaChipHtml(m.distance - s.ghost.record.distance, 'm', `친구 ${friendName} 대비`))
   if (prepDone) chips.push(`<span class="delta flat"><i>●</i><b>${prepDone.label}</b><span>로잉 전 운동 · ${formatClock(prepDone.seconds)}</span></span>`)
   if (extra) chips.push(`<span class="delta good"><i>▲</i><b class="num">+${Math.round(extra.seconds / 60)}분</b><span>연장 · ${(extra.distance / 1000).toFixed(2)} km</span></span>`)
   $('sum-chips').innerHTML = chips.join('')
 
   const avgSpeed = m.elapsed > 0 ? (m.distance / m.elapsed) * 3.6 : 0
-  const cells: [string, string][] = [
+  const splitDelta = isFinite(m.avgSplit) && m.distance > 50 ? deltaChipHtml(m.avgSplit - s.baseSplit, 's', '목표 대비', false) : ''
+  const cells: [string, string, string?][] = [
     ['시간', extra ? `${formatClock(final.elapsed)}<span>연장 포함</span>` : formatClock(m.elapsed)],
-    ['평균 스플릿', `${formatSplit(m.avgSplit)}<span>/500m</span>`],
+    ['평균 스플릿', `${formatSplit(m.avgSplit)}<span>/500m</span>`, splitDelta],
     ['평균 속도', `${avgSpeed.toFixed(1)}<span>km/h</span>`],
     ['평균 SPM', avgSpm.toFixed(1)],
     ['평균 파워', `${Math.round(avgPow)}<span>W</span>`],
     ['스트로크', String(m.strokeCount)],
   ]
   $('sumgrid').innerHTML = cells
-    .map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`)
+    .map(([k, v, extraHtml]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>${extraHtml ?? ''}</div>`)
     .join('')
 
   // 끝난 세션의 궤적을 통째로 보낸다 (세션은 위에서 내려놓았으므로 넘겨준다)
@@ -1507,9 +1532,14 @@ function showSummary() {
   // 차트는 폭을 재서 그리므로 화면이 보인 뒤에 그린다
   // 차트는 연장분까지 그린다 — 코스 길이 뒤로 이어진다
   const curve = thinCurve(s.track, 30)
-  requestAnimationFrame(() => renderSplitChart($('sum-chart'), {
-    id: 'sum', curve, baseSplit: s.baseSplit, course: s.course, durationSec: extra ? s.durationSec : s.course.durationSec,
-  }))
+  requestAnimationFrame(() => {
+    renderSplitChart($('sum-chart'), {
+      id: 'sum', curve, baseSplit: s.baseSplit, course: s.course, durationSec: extra ? s.durationSec : s.course.durationSec,
+    })
+    // 큰 숫자는 0에서 올라가고, 레벨 막대는 오늘 번 만큼 자라고, 드문 날엔 색종이가 한 번 떨어진다
+    countUp($('sum-dist'), totalMeters / 1000)
+    animateBoost(boostHosts, boost, $('screen-summary'))
+  })
 }
 
 

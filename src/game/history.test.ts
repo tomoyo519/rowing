@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
   loadHistory, saveRecord, deleteRecord, clearHistory,
-  personalBest, totals, thinCurve, type SessionRecord,
+  personalBest, totals, thinCurve, lifetimeTotals, LIFETIME_KEY, type SessionRecord,
 } from './history'
 
 // node 환경엔 localStorage가 없다 — 최소 구현으로 대체
@@ -84,6 +84,51 @@ describe('totals', () => {
     const t = totals([rec({ distance: 6000, elapsed: 1800, strokeCount: 700 }),
                       rec({ id: 'b', distance: 4000, elapsed: 1200, strokeCount: 500 })])
     expect(t).toMatchObject({ sessions: 2, distance: 10000, seconds: 3000, strokes: 1200 })
+  })
+})
+
+describe('누적 (lifetimeTotals)', () => {
+  it('저장할 때마다 연장까지 합쳐 쌓인다', () => {
+    saveRecord(rec({ id: 'a', distance: 9000, elapsed: 1800 }))
+    saveRecord(rec({ id: 'b', at: '2026-08-02T10:00:00.000Z', distance: 8000, elapsed: 1800, extra: { seconds: 600, distance: 2500 } }))
+    expect(lifetimeTotals()).toEqual({ sessions: 2, distance: 19500, seconds: 4200 })
+  })
+
+  it('목록이 가득 차 오래된 기록이 밀려나도 누적은 줄지 않는다', () => {
+    for (let i = 0; i < 205; i++) {
+      saveRecord(rec({ id: `r${i}`, at: new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString(), distance: 1000, elapsed: 600 }))
+    }
+    expect(loadHistory()).toHaveLength(200)
+    expect(totals().distance).toBe(200_000)
+    expect(lifetimeTotals()).toEqual({ sessions: 205, distance: 205_000, seconds: 123_000 })
+  })
+
+  it('누적을 세기 전부터 있던 기록은 목록 합계가 대신한다', () => {
+    saveRecord(rec({ id: 'a', distance: 9000, elapsed: 1800 }))
+    saveRecord(rec({ id: 'b', at: '2026-08-02T10:00:00.000Z', distance: 8000, elapsed: 1700 }))
+    localStorage.removeItem(LIFETIME_KEY)   // 예전 빌드에서 쌓인 기록 — 누적 값이 없다
+    expect(lifetimeTotals()).toEqual({ sessions: 2, distance: 17000, seconds: 3500 })
+    saveRecord(rec({ id: 'c', at: '2026-08-03T10:00:00.000Z', distance: 1000, elapsed: 300 }))
+    expect(lifetimeTotals()).toEqual({ sessions: 3, distance: 18000, seconds: 3800 })
+  })
+
+  it('기록을 지우면 누적에서도 빠지고, 전체를 지우면 0이 된다', () => {
+    saveRecord(rec({ id: 'a', distance: 9000, elapsed: 1800 }))
+    saveRecord(rec({ id: 'b', at: '2026-08-02T10:00:00.000Z', distance: 8000, elapsed: 1700 }))
+    deleteRecord('a')
+    expect(lifetimeTotals()).toEqual({ sessions: 1, distance: 8000, seconds: 1700 })
+    deleteRecord('없는-id')
+    expect(lifetimeTotals().sessions).toBe(1)
+    clearHistory()
+    expect(lifetimeTotals()).toEqual({ sessions: 0, distance: 0, seconds: 0 })
+  })
+
+  it('손상된 누적 값은 무시한다', () => {
+    saveRecord(rec({ id: 'a', distance: 9000, elapsed: 1800 }))
+    localStorage.setItem(LIFETIME_KEY, '{"sessions":"many","distance":-5,"seconds":null}')
+    expect(lifetimeTotals()).toEqual({ sessions: 1, distance: 9000, seconds: 1800 })
+    localStorage.setItem(LIFETIME_KEY, 'not json')
+    expect(lifetimeTotals()).toEqual({ sessions: 1, distance: 9000, seconds: 1800 })
   })
 })
 

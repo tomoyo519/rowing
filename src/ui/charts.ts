@@ -1,6 +1,7 @@
 import type { Course } from '../game/courses'
 import { intensityAt, profileSections } from '../game/profile'
 import { formatClock, formatSplit, formatSplitShort } from '../game/physics'
+import type { CourseTrend, TrendPoint } from '../game/progress'
 
 /**
  * HUD·카드·기록 화면의 차트.
@@ -156,14 +157,23 @@ export interface SplitChartModel {
   step: number
 }
 
-/** 스플릿 축의 깔끔한 범위 — 5초 또는 10초 눈금에 맞춘다 */
+/** 스플릿 축 눈금 간격 후보 (초) — 5초부터 5분까지 */
+const SPLIT_STEPS = [5, 10, 15, 30, 60, 120, 300] as const
+/** 세로축 눈금 칸 수의 상한 — 140px 높이에 글자가 겹치지 않는 만큼 */
+const SPLIT_MAX_INTERVALS = 8
+
+/**
+ * 스플릿 축의 깔끔한 범위. 눈금 칸이 SPLIT_MAX_INTERVALS를 넘지 않는 가장 촘촘한 간격을 고른다 —
+ * 범위가 5:28~10:00처럼 넓어도(기기가 엉뚱한 페이스를 보낼 때) 눈금 글자가 서로 겹치지 않는다.
+ */
 export function niceSplitDomain(lo: number, hi: number): { lo: number; hi: number; step: number } {
-  const span = Math.max(1, hi - lo)
-  const step = span > 60 ? 10 : 5
-  const nlo = Math.floor(lo / step) * step
-  let nhi = Math.ceil(hi / step) * step
-  if (nhi - nlo < step * 2) nhi = nlo + step * 2
-  return { lo: nlo, hi: nhi, step }
+  for (const step of SPLIT_STEPS) {
+    const nlo = Math.floor(lo / step) * step
+    let nhi = Math.ceil(hi / step) * step
+    if (nhi - nlo < step * 2) nhi = nlo + step * 2
+    if ((nhi - nlo) / step <= SPLIT_MAX_INTERVALS || step === SPLIT_STEPS[SPLIT_STEPS.length - 1]) return { lo: nlo, hi: nhi, step }
+  }
+  return { lo, hi, step: hi - lo }   // 닿지 않는다 — 위 반복문이 마지막 후보에서 늘 돌려준다
 }
 
 /**
@@ -206,7 +216,8 @@ export function buildSplitChart(o: SplitChartOptions): SplitChartModel | null {
     const yy = f1(y(s))
     grid.push(`<line class="hgrid" x1="${plot.l}" x2="${W - plot.r}" y1="${yy}" y2="${yy}"/>`)
     if (k % labelEvery === 0 || k === tickCount) {
-      grid.push(`<text class="htick num" x="${plot.l - 8}" y="${f1(y(s) + 3.5)}" text-anchor="end">${formatSplitShort(s)}</text>`)
+      // 범위가 아주 넓으면 축이 0에서 시작한다 — 0은 페이스가 아니라 '--:--'로 찍히므로 따로 적는다
+      grid.push(`<text class="htick num" x="${plot.l - 8}" y="${f1(y(s) + 3.5)}" text-anchor="end">${s > 0 ? formatSplitShort(s) : '0:00'}</text>`)
     }
   }
   const minuteStep = tMax > 2400 ? 600 : 300
@@ -293,6 +304,134 @@ export function renderSplitChart(host: HTMLElement, o: Omit<SplitChartOptions, '
   svg.addEventListener('pointermove', e => show(e.clientX))
   svg.addEventListener('pointerdown', e => show(e.clientX))
   svg.addEventListener('pointerleave', () => { hx.style.display = 'none'; tip.hidden = true })
+  return model
+}
+
+// ── 같은 코스의 최근 기록 추이 (요약) ──────────────────────
+
+export interface TrendChartPoint extends TrendPoint {
+  x: number
+  y: number
+}
+
+export interface TrendChartModel {
+  html: string
+  points: TrendChartPoint[]
+  plot: { l: number; r: number; t: number; b: number; W: number; H: number }
+  lo: number
+  hi: number
+  step: number
+}
+
+/** 거리 축 눈금 간격 후보 (m) */
+const DISTANCE_STEPS = [20, 50, 100, 200, 500, 1000, 2000, 5000] as const
+
+/** 거리 축의 깔끔한 범위 — 눈금 칸이 넷을 넘지 않게 */
+export function niceDistanceDomain(lo: number, hi: number): { lo: number; hi: number; step: number } {
+  for (const step of DISTANCE_STEPS) {
+    const nlo = Math.floor(lo / step) * step
+    let nhi = Math.ceil(hi / step) * step
+    if (nhi - nlo < step * 2) nhi = nlo + step * 2
+    if ((nhi - nlo) / step <= 4 || step === DISTANCE_STEPS[DISTANCE_STEPS.length - 1]) return { lo: Math.max(0, nlo), hi: nhi, step }
+  }
+  return { lo, hi, step: hi - lo }
+}
+
+/** '12/21' */
+function shortDate(dateKey: string): string {
+  const [, m, d] = dateKey.split('-').map(Number)
+  return m && d ? `${m}/${d}` : dateKey
+}
+
+/**
+ * 같은 코스를 탄 최근 기록들의 거리 추이. 오늘이 주인공이라 오늘 점만 색을 입고 나머지는 회색이다(강조).
+ * 변화가 100m 안팎이라 막대(0에서 시작)로는 차이가 안 보인다 — 점과 선으로 그리고 세로축은 기록 범위에 맞춘다.
+ * 지난 최고는 금색 마름모(모양도 다르다), 값은 오늘과 지난 최고에만 적는다. 나머지는 눌렀을 때와 표가 맡는다.
+ */
+export function buildTrendChart(trend: CourseTrend, width: number, height = 132): TrendChartModel | null {
+  const src = trend.points
+  if (src.length < 2) return null
+  const W = Math.max(220, Math.round(width)), H = height
+  const plot = { l: 40, r: 14, t: 24, b: 24, W, H }
+  const ds = src.map(p => p.distance)
+  const span = Math.max(...ds) - Math.min(...ds)
+  const pad = Math.max(40, span * 0.2)
+  const domain = niceDistanceDomain(Math.min(...ds) - pad, Math.max(...ds) + pad)
+  const { lo, hi, step } = domain
+  const band = (W - plot.l - plot.r) / src.length
+  const x = (i: number) => plot.l + band * (i + 0.5)
+  const y = (d: number) => H - plot.b - ((d - lo) / (hi - lo)) * (H - plot.t - plot.b)
+  const points: TrendChartPoint[] = src.map((p, i) => ({ ...p, x: x(i), y: y(p.distance) }))
+  const digits = step < 100 ? 2 : 1
+  const kmText = (m: number, dg = 2) => (m / 1000).toFixed(dg)
+
+  const grid: string[] = []
+  for (let v = lo; v <= hi + 1e-6; v += step) {
+    const yy = f1(y(v))
+    grid.push(`<line class="hgrid" x1="${plot.l}" x2="${W - plot.r}" y1="${yy}" y2="${yy}"/>`)
+    grid.push(`<text class="htick num" x="${plot.l - 8}" y="${f1(y(v) + 3.5)}" text-anchor="end">${kmText(v, digits)}</text>`)
+  }
+  // 날짜는 칸이 넉넉할 때만 다 적고, 좁으면 처음과 오늘만
+  const allDates = band >= 38
+  const dates = points.map((p, i) => (p.today || allDates || i === 0)
+    ? `<text class="htick num${p.today ? ' today' : ''}" x="${f1(p.x)}" y="${H - 7}" text-anchor="middle">${p.today ? '오늘' : shortDate(p.date)}</text>`
+    : '').join('')
+
+  const line = `<path class="tr-line" d="M${points.map(p => `${f1(p.x)},${f1(p.y)}`).join(' L')}"/>`
+  const marks = points.map(p => {
+    if (p.today) return `<circle class="tr-dot today" cx="${f1(p.x)}" cy="${f1(p.y)}" r="6"/>`
+    if (p.best) {
+      const r = 5.5
+      return `<path class="tr-dot best" d="M${f1(p.x)},${f1(p.y - r)} L${f1(p.x + r)},${f1(p.y)} L${f1(p.x)},${f1(p.y + r)} L${f1(p.x - r)},${f1(p.y)} Z"/>`
+    }
+    return `<circle class="tr-dot" cx="${f1(p.x)}" cy="${f1(p.y)}" r="4"/>`
+  }).join('')
+  // 직접 표기: 오늘과 (오늘이 아닌) 최고만. 위에 자리가 없으면 아래에 적는다
+  const labels = points.filter(p => p.today || p.best).map(p => {
+    const above = p.y - 12 >= 10
+    const text = `${kmText(p.distance)}${p.best ? (p.today ? ' 최고' : ' 지난 최고') : ''}`
+    // 글자가 그림 밖으로 나가지 않게 가장자리에서는 정렬을 바꾼다
+    const anchor = p.x > W - plot.r - 44 ? 'end' : p.x < plot.l + 30 ? 'start' : 'middle'
+    const tx = anchor === 'end' ? p.x + 8 : anchor === 'start' ? p.x - 8 : p.x
+    return `<text class="hlabel num" x="${f1(tx)}" y="${f1(above ? p.y - 11 : p.y + 20)}" text-anchor="${anchor}">${text}</text>`
+  }).join('')
+  // 눌러서 읽는 자리는 점이 아니라 칸 전체다
+  const hits = points.map((p, i) => `<rect class="tr-hit" data-i="${i}" x="${f1(plot.l + band * i)}" y="0" width="${f1(band)}" height="${H}" tabindex="0" role="img" aria-label="${p.today ? '오늘' : shortDate(p.date)} ${kmText(p.distance)}킬로미터"/>`).join('')
+
+  const rows = [...points].reverse().map(p => `<tr><td>${p.today ? '오늘' : shortDate(p.date)}${p.best ? ' · 최고' : ''}</td><td>${kmText(p.distance)} km</td><td>${formatSplit(p.avgSplit)}</td></tr>`).join('')
+  const table = `<details class="htable"><summary>표로 보기</summary><table><thead><tr><th>날짜</th><th>거리</th><th>평균 스플릿</th></tr></thead><tbody>${rows}</tbody></table></details>`
+
+  const html = `<div class="hchart" style="height:${H}px">
+    <svg class="hcurve" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="이 코스 최근 기록의 거리 추이 (km)">
+      ${grid.join('')}${dates}${line}${marks}${labels}${hits}
+    </svg><div class="htip num" hidden></div></div>${table}`
+  return { html, points, plot, lo, hi, step }
+}
+
+/** 추이 차트를 호스트에 그리고, 칸을 누르거나 올리면 그 날의 값을 보여 준다. 폭을 재므로 호스트가 보일 때 부른다 */
+export function renderTrendChart(host: HTMLElement, trend: CourseTrend): TrendChartModel | null {
+  const model = buildTrendChart(trend, host.clientWidth || 520)
+  if (!model) { host.innerHTML = ''; return null }
+  host.innerHTML = model.html
+  const tip = host.querySelector<HTMLElement>('.htip')!
+  const show = (i: number) => {
+    const p = model.points[i]
+    if (!p) return
+    tip.textContent = `${p.today ? '오늘' : shortDate(p.date)} · ${(p.distance / 1000).toFixed(2)} km · ${formatSplit(p.avgSplit)}/500m`
+    tip.hidden = false
+    const flip = p.x > model.plot.W * 0.6
+    tip.style.left = `${p.x}px`
+    tip.style.transform = flip ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)'
+  }
+  const hide = () => { tip.hidden = true }
+  for (const hit of host.querySelectorAll<SVGRectElement>('.tr-hit')) {
+    const i = Number(hit.dataset.i)
+    hit.addEventListener('pointerenter', () => show(i))
+    hit.addEventListener('pointerdown', () => show(i))
+    hit.addEventListener('focus', () => show(i))
+    hit.addEventListener('pointerleave', hide)
+    hit.addEventListener('blur', hide)
+  }
   return model
 }
 

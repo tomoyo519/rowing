@@ -9,6 +9,8 @@ import type { GameModeId } from './modes'
 
 const KEY = 'makeRowing.history.v1'
 const MAX = 200
+/** 누적 합계 — 기록 목록은 최근 MAX개만 남기므로 레벨·누적 거리는 여기에 따로 센다 */
+export const LIFETIME_KEY = 'makeRowing.lifetime.v1'
 
 export interface SessionRecord {
   id: string
@@ -74,8 +76,15 @@ export function loadHistory(): SessionRecord[] {
 
 export function saveRecord(rec: SessionRecord): void {
   try {
-    const all = [rec, ...loadHistory()].slice(0, MAX)
+    const prev = loadHistory()
+    const life = lifetimeTotals(prev)
+    const all = [rec, ...prev].slice(0, MAX)
     localStorage.setItem(KEY, JSON.stringify(all))
+    writeLifetime({
+      sessions: life.sessions + 1,
+      distance: life.distance + totalDistance(rec),
+      seconds: life.seconds + totalSeconds(rec),
+    })
   } catch {
     // 저장 공간 초과 등 — 기록 실패가 세션을 망치면 안 된다
   }
@@ -83,12 +92,23 @@ export function saveRecord(rec: SessionRecord): void {
 
 export function deleteRecord(id: string): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(loadHistory().filter(r => r.id !== id)))
+    const prev = loadHistory()
+    const gone = prev.find(r => r.id === id)
+    localStorage.setItem(KEY, JSON.stringify(prev.filter(r => r.id !== id)))
+    if (gone) {
+      // 지운 기록은 누적에서도 뺀다 — 기록 화면의 합계와 레벨이 서로 다른 말을 하지 않게
+      const life = lifetimeTotals(prev)
+      writeLifetime({
+        sessions: Math.max(0, life.sessions - 1),
+        distance: Math.max(0, life.distance - totalDistance(gone)),
+        seconds: Math.max(0, life.seconds - totalSeconds(gone)),
+      })
+    }
   } catch { /* 무시 */ }
 }
 
 export function clearHistory(): void {
-  try { localStorage.removeItem(KEY) } catch { /* 무시 */ }
+  try { localStorage.removeItem(KEY); localStorage.removeItem(LIFETIME_KEY) } catch { /* 무시 */ }
 }
 
 /** 같은 코스의 개인 최고 기록(거리 기준). 완주한 세션만 센다. */
@@ -113,6 +133,42 @@ export function totals(history = loadHistory()) {
     distance: history.reduce((a, r) => a + totalDistance(r), 0),
     seconds: history.reduce((a, r) => a + totalSeconds(r), 0),
     strokes: history.reduce((a, r) => a + r.strokeCount, 0),
+  }
+}
+
+export interface Lifetime {
+  sessions: number
+  /** 연장까지 합친 거리 (m)·시간 (초) */
+  distance: number
+  seconds: number
+}
+
+function readLifetime(): Lifetime | null {
+  try {
+    const p = JSON.parse(localStorage.getItem(LIFETIME_KEY) ?? 'null') as Partial<Lifetime> | null
+    if (!p || typeof p !== 'object') return null
+    const n = (v: unknown) => (typeof v === 'number' && isFinite(v) && v > 0 ? v : 0)
+    return { sessions: Math.floor(n(p.sessions)), distance: n(p.distance), seconds: n(p.seconds) }
+  } catch {
+    return null
+  }
+}
+
+function writeLifetime(l: Lifetime): void {
+  try { localStorage.setItem(LIFETIME_KEY, JSON.stringify(l)) } catch { /* 저장소 미지원 */ }
+}
+
+/**
+ * 지금까지의 누적 (세션 수·거리·시간). 목록에서 밀려난 오래된 기록까지 센다.
+ * 누적을 세기 전부터 있던 기록은 목록 합계가 대신한다 — 둘 중 큰 쪽이 누적이다.
+ */
+export function lifetimeTotals(history = loadHistory()): Lifetime {
+  const list = totals(history)
+  const stored = readLifetime()
+  return {
+    sessions: Math.max(stored?.sessions ?? 0, list.sessions),
+    distance: Math.max(stored?.distance ?? 0, list.distance),
+    seconds: Math.max(stored?.seconds ?? 0, list.seconds),
   }
 }
 

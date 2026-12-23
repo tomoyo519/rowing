@@ -718,7 +718,8 @@
   @media (prefers-reduced-motion: reduce) {
     .pace-gauge.enter, .start-hint, .linkbar .dot, .stat.live .heart, .cadence strong.beat, .hero.settle, .pg-target b.settle, .hr-row.live .heart,
     .cd-wrap.pop .cd-ring circle, .cd-num.pop, .fb-card, .danger-veil, .mode-toast, .gap-chip.score.bump b { animation: none !important; }
-    .pg-fill, .seg-bar i { transition: none; }
+    .pg-fill, .seg-bar i, .lv-gain { transition: none; }
+    .badge { animation: none; }
   }
 
   .countdown {
@@ -941,6 +942,91 @@
   .sum-chart .ttl { font-size: 12px; color: var(--muted); margin-bottom: 8px; font-weight: 600; }
   #screen-summary .tiles { grid-template-columns: repeat(3, 1fr); margin: 0 0 24px; }
   @media (max-width: 520px) { #screen-summary .tiles { grid-template-columns: repeat(2, 1fr); } }
+  .sum-when { font-size: 13px; color: var(--muted); }
+  .sum-cols { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .sum-actions { display: grid; gap: 12px; }
+  /* iPad 가로처럼 넓으면 두 단 — 배지·레벨·이번 주가 스크롤 없이 첫 화면에 들어온다 */
+  @media (min-width: 980px) {
+    #screen-summary .pad { max-width: 1180px; }
+    .sum-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 28px; align-items: start; }
+    .sum-side { padding-top: 6px; }
+    .sum-side .sum-chart { margin-top: 0; }
+    .sum-actions { grid-template-columns: 1fr 1fr; max-width: 620px; margin: 4px auto 0; }
+  }
+
+  /* ── 요약: 동기부여 블록 (src/ui/summaryBoost.ts) ──
+     배지 색조: gold = 드문 일, teal = 오늘 잘한 일, plain = 꾸준함. 글자는 잉크색이고 글리프(★ ◆ ●)와 테두리가 색조를 나른다 */
+  .badges { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0 0; }
+  .badge {
+    display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 13px 6px 11px; border-radius: 999px;
+    font-size: 13px; font-weight: 700; color: var(--text); background: rgba(255,255,255,.06); border: 1px solid var(--line);
+    animation: badge-in .42s cubic-bezier(.2,.9,.3,1.2) both; animation-delay: calc(var(--i, 0) * 70ms + 250ms);
+  }
+  .badge i { font-style: normal; font-size: 11px; color: var(--muted); }
+  .badge em { font-style: normal; font-weight: 600; color: var(--ink-2); }
+  .badge.gold { background: rgba(255,182,72,.14); border-color: rgba(255,182,72,.55); }
+  .badge.gold i { color: var(--gold); }
+  .badge.teal { background: rgba(53,194,165,.12); border-color: rgba(53,194,165,.45); }
+  .badge.teal i { color: var(--accent-2); }
+  @keyframes badge-in { from { opacity: 0; transform: translateY(6px) scale(.92); } to { opacity: 1; transform: none; } }
+
+  .boost-card { padding: 16px 16px 14px; margin: 6px 0 16px; display: grid; gap: 16px; }
+  .boost-card .k { color: var(--muted); }
+  /* 레벨 막대: 채움과 빈 자리가 같은 색의 두 단계. 오늘 번 만큼(밝은 쪽)이 자라난다 */
+  .lv-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .lv-no { font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .lv-no b { font-size: 26px; font-weight: 800; color: var(--text); margin-left: 1px; letter-spacing: -.02em; }
+  .lv-title { font-size: 14px; font-weight: 700; }
+  .lv-up { font-size: 11.5px; font-weight: 800; color: #1c1404; background: var(--gold); border-radius: 999px; padding: 2px 9px; }
+  .lv-total { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .lv-meter { position: relative; height: 10px; border-radius: 5px; background: rgba(53,194,165,.16); overflow: hidden; margin-top: 9px; }
+  .lv-meter i { position: absolute; top: 0; bottom: 0; }
+  .lv-prev { left: 0; background: rgba(53,194,165,.5); }
+  .lv-gain { background: var(--accent-2); box-shadow: -2px 0 0 var(--panel); transform-origin: left; transform: scaleX(0); transition: transform 1s cubic-bezier(.2,.8,.2,1) .35s; }
+  .lv.grown .lv-gain { transform: scaleX(1); }
+  .lv-cap { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+  /* 이번 주: 운동한 날은 채운 원(로잉한 날은 ✓), 오늘은 흰 고리, 아직 안 온 날은 점선 */
+  .wk-head { display: flex; align-items: baseline; gap: 10px; }
+  .wk-sum { font-size: 13px; color: var(--ink-2); }
+  .wk-sum b { color: var(--text); font-size: 15px; font-weight: 800; }
+  .wk-streak { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--text); background: rgba(255,182,72,.14); border: 1px solid rgba(255,182,72,.45); border-radius: 999px; padding: 2px 10px; }
+  .wk-days { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+  .wk-days li { display: grid; justify-items: center; gap: 4px; }
+  .wk-days i { width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; font-style: normal; font-size: 13px; font-weight: 800; color: #062019; }
+  .wk-days li.on i { background: rgba(53,194,165,.32); border-color: var(--accent-2); }
+  .wk-days li.rowed i { background: var(--accent-2); }
+  .wk-days li.rowed i::after { content: '✓'; }
+  .wk-days li.today i { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px rgba(255,255,255,.8); }
+  .wk-days li.future i { border-style: dashed; opacity: .6; }
+  .wk-days span { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+  .wk-days li.today span { color: var(--text); font-weight: 800; }
+  .wk-days em { font-style: normal; font-size: 10.5px; color: var(--ink-3); min-height: 13px; }
+  .wk-cap { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .goals ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+  .goals li { display: grid; grid-template-columns: auto 1fr; column-gap: 9px; align-items: baseline; font-size: 14px; }
+  .goals li i { font-style: normal; color: var(--accent-2); grid-row: 1 / span 2; font-weight: 800; }
+  .goals li b { font-weight: 700; }
+  .goals li span { grid-column: 2; font-size: 12px; color: var(--muted); }
+  /* 같은 코스 최근 기록: 오늘만 색, 나머지는 회색 (강조). 지난 최고는 금색 마름모 */
+  .boost-trend { padding: 14px 16px 12px; margin: 0 0 16px; }
+  .boost-trend .ttl { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
+  .boost-trend .chips { margin: 0 0 8px; }
+  .boost-trend .chips:empty { display: none; }
+  .tr-line { fill: none; stroke: rgba(255,255,255,.3); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .tr-dot { fill: var(--muted); stroke: var(--panel); stroke-width: 2; }
+  .tr-dot.today { fill: var(--accent-2); }
+  .tr-dot.best { fill: var(--gold); }
+  .tr-hit { fill: transparent; outline: none; }
+  .tr-hit:hover, .tr-hit:focus { fill: rgba(255,255,255,.05); }
+  .htick.today { fill: var(--text); font-weight: 700; }
+  /* 색종이 — 새 기록·레벨 업·첫 완주 같은 드문 날에만 한 번 */
+  .confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
+  .confetti i { position: absolute; top: -16px; width: 8px; height: 12px; border-radius: 2px; opacity: 0; animation: confetti-fall 2s cubic-bezier(.25,.55,.45,1) forwards; }
+  @keyframes confetti-fall {
+    0% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg); }
+    82% { opacity: 1; }
+    100% { opacity: 0; transform: translate3d(var(--dx, 0px), 74vh, 0) rotate(var(--rot, 540deg)); }
+  }
 
   /* ── 재미 요소 (arcade): 오른쪽 레일·알림·부스트 가장자리 — src/ui/arcadeHud.ts ──
      코스 띠 아래 오른쪽 세로 레일. 가운데(피드백·알림·뒤 보기)와 왼쪽(시뮬레이터)을 비워 둔다. 블러 없음 */
@@ -1425,25 +1511,38 @@
 <!-- ───────── 요약 ───────── -->
 <section id="screen-summary" class="screen">
   <div class="pad">
-    <h1 id="sum-title">수고했어요!</h1>
-    <div class="hero-stat">
-      <div class="k">거리</div>
-      <div class="v"><b id="sum-dist">0.00</b><span>km</span></div>
-      <div class="cap" id="sum-course"></div>
+    <!-- 넓은 화면(iPad 가로)에서는 두 단: 왼쪽은 오늘 해낸 것과 쌓인 것, 오른쪽은 추이·차트·숫자. 좁으면 한 단으로 이어진다 -->
+    <div class="sum-cols">
+      <div class="sum-main">
+        <h1 id="sum-title">수고했어요!</h1>
+        <div class="sum-when" id="sum-when"></div>
+        <div class="hero-stat">
+          <div class="k">거리</div>
+          <div class="v"><b id="sum-dist">0.00</b><span>km</span></div>
+          <div class="cap" id="sum-course"></div>
+        </div>
+        <!-- 오늘 얻은 배지 · 레벨·이번 주·다음 목표 (game/progress.ts → ui/summaryBoost.ts) -->
+        <div class="badges" id="sum-badges" hidden></div>
+        <div class="chips" id="sum-chips"></div>
+        <p class="verdict" id="sum-verdict"></p>
+        <div id="sum-progress" hidden></div>
+        <!-- 오늘의 느낀 점 — 운동 직후가 적기 가장 좋은 때다. 일지와 같은 저장소 (ui/journalScreen.ts mountNoteBox) -->
+        <div class="card sum-journal">
+          <div class="ttl"><span>오늘의 느낀 점</span><button class="link-btn" id="btn-sum-journal" type="button">운동 일지 보기</button></div>
+          <div class="jr-notebox" id="sum-notebox"></div>
+        </div>
+      </div>
+      <div class="sum-side">
+        <div id="sum-trend" hidden></div>
+        <div class="card sum-chart"><div class="ttl">스플릿 추이 · 목표 대비</div><div id="sum-chart"></div></div>
+        <div class="tiles" id="sumgrid"></div>
+        <div id="sum-arcade" hidden></div>
+      </div>
     </div>
-    <div class="chips" id="sum-chips"></div>
-    <p class="verdict" id="sum-verdict"></p>
-    <div id="sum-arcade" hidden></div>
-    <!-- 오늘의 느낀 점 — 운동 직후가 적기 가장 좋은 때다. 일지와 같은 저장소 (ui/journalScreen.ts mountNoteBox) -->
-    <div class="card sum-journal">
-      <div class="ttl"><span>오늘의 느낀 점</span><button class="link-btn" id="btn-sum-journal" type="button">운동 일지 보기</button></div>
-      <div class="jr-notebox" id="sum-notebox"></div>
+    <div class="sum-actions">
+      <button id="btn-again" class="btn">다시 하기</button>
+      <button id="btn-sum-history" class="btn ghost">기록 보기</button>
     </div>
-    <div class="card sum-chart"><div class="ttl">스플릿 추이 · 목표 대비</div><div id="sum-chart"></div></div>
-    <div class="tiles" id="sumgrid"></div>
-    <button id="btn-again" class="btn">다시 하기</button>
-    <div style="height:12px"></div>
-    <button id="btn-sum-history" class="btn ghost">기록 보기</button>
   </div>
 </section>
 
