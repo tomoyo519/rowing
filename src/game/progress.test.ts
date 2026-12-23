@@ -231,6 +231,13 @@ describe('배지', () => {
     expect(ids(buildBoost(input(rec({ elapsed: 300, avgSplit: 80, completed: false }), [steady])))).not.toContain('fastest')
   })
 
+  it("페이스 보트와 나란히(반올림해 0m) 들어온 날에는 승리 배지가 없다 — '승리 +0 m'라고 하지 않는다", () => {
+    expect(ids(buildBoost(input(rec({ gap: 0 }))))).not.toContain('pace')
+    expect(ids(buildBoost(input(rec({ gap: 0.4 }))))).not.toContain('pace')
+    expect(ids(buildBoost(input(rec({ gap: -0.4 }))))).not.toContain('pace')
+    expect(buildBoost(input(rec({ gap: 0.6 }))).badges.find(b => b.id === 'pace')!.detail).toBe('+1 m')
+  })
+
   it('상어·추월 모드는 모드 점수로 배지를 준다', () => {
     expect(ids(buildBoost(input(rec({ mode: 'shark', modeScore: 0 }))))).toContain('shark')
     expect(ids(buildBoost(input(rec({ mode: 'shark', modeScore: 2 }))))).not.toContain('shark')
