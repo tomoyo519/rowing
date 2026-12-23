@@ -4,7 +4,7 @@ import {
   COURSES, PACE_TIERS, courseGroups, projectedDistance, courseRangeLabel,
   type Course, type PaceTier,
 } from './game/courses'
-import { Session, BASE_SPLIT_MIN, BASE_SPLIT_MAX, BASE_SPLIT_STEP, type Metrics, type Phase, type StallReason } from './game/state'
+import { Session, AUTO_PACE_AT_SEC, BASE_SPLIT_MIN, BASE_SPLIT_MAX, BASE_SPLIT_STEP, type Metrics, type PaceSync, type Phase, type StallReason } from './game/state'
 import { HeartRateSensor } from './ble/heartRate'
 import { describeRowerData } from './ble/rowerData'
 import { buildFeedback } from './game/feedback'
@@ -44,6 +44,7 @@ import { dayMarks, dayTitle, loadJournal } from './game/journal'
 import { loadPrepLog } from './game/prep'
 import { kstDateKey } from './game/daily'
 import { buildBoost, type BoostModel } from './game/progress'
+import { personalBaseSplit } from './game/personalPace'
 import { animateBoost, countUp, renderBoost } from './ui/summaryBoost'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -61,7 +62,31 @@ let source: RowerSource | null = null
 let session: Session | null = null
 let view: View | null = null
 let selectedCourse: Course = COURSES[0]!
-let selectedTier: PaceTier = PACE_TIERS[1]!
+/**
+ * 맞춤 티어 — 페이스 보트의 기준을 고정 숫자가 아니라 내 페이스에서 잡는다 (game/personalPace.ts).
+ * 지난 기록이 있으면 최근 세 번의 평균, 없으면 스테디로 출발해 1분 30초에 그동안의 내 페이스로 맞춘다 (Session.autoPaceAt).
+ */
+const AUTO_TIER_ID = 'auto'
+/** 맞춤인데 참고할 기록이 없을 때 출발하는 스플릿 — 스테디 티어와 같다 */
+const AUTO_TIER_FALLBACK = PACE_TIERS[1]!
+const TIER_KEY = 'makeRowing.tier.v1'
+function autoTier(): PaceTier {
+  const personal = personalBaseSplit(loadHistory())
+  return personal !== null
+    ? { id: AUTO_TIER_ID, label: '맞춤', split: personal, hint: `${formatSplitShort(personal)} · 최근 기록의 내 페이스에 페이스 보트를 맞춥니다` }
+    : { id: AUTO_TIER_ID, label: '맞춤', split: AUTO_TIER_FALLBACK.split, hint: '첫 로잉 — 출발 1분 30초에 그동안의 내 페이스를 재서 페이스 보트를 옆에 둡니다' }
+}
+/** 맞춤 티어가 내 기록에서 나온 값인지 (아니면 달리면서 잰다) */
+function autoTierHasHistory(): boolean { return personalBaseSplit(loadHistory()) !== null }
+function loadTier(): PaceTier {
+  let id: string | null = null
+  try { id = localStorage.getItem(TIER_KEY) } catch { /* 저장소 미지원 */ }
+  return PACE_TIERS.find(t => t.id === id) ?? autoTier()
+}
+function saveTier(id: string) {
+  try { localStorage.setItem(TIER_KEY, id) } catch { /* 저장소 미지원 — 이번 세션만 */ }
+}
+let selectedTier: PaceTier = loadTier()
 /** 아바타 체형. 이 브라우저에 저장되어 다음에도 유지된다 */
 const AVATAR_KEY = 'makeRowing.avatar.v1'
 const AVATARS: { id: RigBody; label: string; hint: string }[] = [
@@ -598,7 +623,7 @@ const selectHooks = {
   current: () => ({ courseId: selectedCourse.id, tierId: selectedTier.id, mode: selectedMode }),
   pick: (sel: { courseId?: string; tierId?: string; mode?: GameModeId }) => {
     if (sel.courseId) selectedCourse = COURSES.find(c => c.id === sel.courseId) ?? selectedCourse
-    if (sel.tierId) selectedTier = PACE_TIERS.find(t => t.id === sel.tierId) ?? selectedTier
+    if (sel.tierId) { selectedTier = PACE_TIERS.find(t => t.id === sel.tierId) ?? selectedTier; saveTier(selectedTier.id) }
     if (sel.mode) { selectedMode = sel.mode; saveMode(sel.mode) }
     goCourseSelect()
   },
@@ -634,11 +659,16 @@ function renderAvatars() {
 function renderTiers() {
   const el = $('tiers')
   el.innerHTML = ''
-  for (const t of PACE_TIERS) {
+  // 맞춤은 기록이 쌓일 때마다 값이 달라지므로 그릴 때마다 다시 계산한다
+  const auto = autoTier()
+  if (selectedTier.id === AUTO_TIER_ID) selectedTier = auto
+  for (const t of [auto, ...PACE_TIERS]) {
     const b = document.createElement('button')
     b.className = 'tier' + (t.id === selectedTier.id ? ' sel' : '')
-    b.innerHTML = `<b>${t.label}</b><span>${formatSplitShort(t.split)}</span>`
-    b.addEventListener('click', () => { selectedTier = t; renderTiers(); renderCourses(); setGarageTier(t.id); renderArcadeSelect(selectHooks) })
+    b.setAttribute('aria-pressed', String(t.id === selectedTier.id))
+    const sub = t.id === AUTO_TIER_ID && !autoTierHasHistory() ? '달리면서 측정' : formatSplitShort(t.split)
+    b.innerHTML = `<b>${t.label}</b><span>${sub}</span>`
+    b.addEventListener('click', () => { selectedTier = t; saveTier(t.id); renderTiers(); renderCourses(); setGarageTier(t.id); renderArcadeSelect(selectHooks) })
     el.appendChild(b)
   }
   $('tier-hint').textContent = selectedTier.hint
@@ -920,6 +950,8 @@ async function startRace() {
   if (knownHr) session.setExternalHeartRate(knownHr.bpm, knownHr.at)
   if (devicePaceDistrusted) session.presetPaceDistrust(true)
   lastPaceDistrusted = devicePaceDistrusted
+  // 맞춤인데 참고할 기록이 없으면 달리면서 잰다 — 출발 1분 30초에 내 페이스로 기준을 잡는다
+  session.autoPaceAt = selectedTier.id === AUTO_TIER_ID && !autoTierHasHistory() ? AUTO_PACE_AT_SEC : null
   syncPaceButtons()
   ambience.reset(`${session.weatherSeed}:ambience`)
   void ambience.prepare()
@@ -1077,6 +1109,31 @@ function adjustBaseSplit(delta: number) {
   hud.setTotal(raceTotal)
   hud.pulseTarget()
 }
+
+/** 페이스 보트를 내 페이스에 맞춘 뒤 화면을 따라 맞춘다 — 결승선(예상 완주 거리)·목표 숫자·조절 단추·알림 */
+function applyPaceSync(r: PaceSync) {
+  if (!session) return
+  syncPaceButtons()
+  raceTotal = session.projectedTotal()
+  hud.setTotal(raceTotal)
+  hud.pulseTarget()
+  showModeToast(
+    r.auto ? '페이스 보트를 내 페이스에 맞췄어요' : '페이스 보트를 옆으로 불렀어요',
+    `목표 ${formatSplitShort(r.base)}/500m · 지금부터 나란히 갑니다`, 'win',
+  )
+  appendBleLog({ at: Date.now(), level: 'info', code: r.auto ? 'pace.auto' : 'pace.sync', message: `base=${r.base}s measured=${r.split.toFixed(1)}s t=${session.elapsed.toFixed(0)}` }, true)
+}
+
+// '내 페이스로 맞추기' — 페이스 보트가 멀어졌을 때 HUD가 띄우는 단추 (raceHud가 보이고 숨긴다)
+$('pace-sync').addEventListener('click', () => {
+  if (!session || session.phase !== 'running') return
+  const r = session.syncPace()
+  if (r) { applyPaceSync(r); return }
+  // 쉬는 중이라 페이스를 잴 수 없으면 목표는 그대로 두고 옆으로만 부른다
+  session.recenterPace()
+  showModeToast('페이스 보트를 옆으로 불렀어요', '목표 페이스는 그대로입니다', 'win')
+  appendBleLog({ at: Date.now(), level: 'info', code: 'pace.recenter', message: `base=${session.baseSplit}s t=${session.elapsed.toFixed(0)}` }, true)
+})
 
 $('pg-slower').addEventListener('click', () => adjustBaseSplit(BASE_SPLIT_STEP))
 $('pg-faster').addEventListener('click', () => adjustBaseSplit(-BASE_SPLIT_STEP))
@@ -1262,6 +1319,9 @@ function updateHud(dt: number) {
 
   // 모드 사건: 상어 경고·물림, 라이벌 버팀·추월. 상어 모드의 배경 음악은 가까울수록 빨라진다
   for (const e of session.drainModeEvents()) handleModeEvent(e)
+  // 자동 맞춤이 방금 일어났으면 결승선·목표 숫자를 따라 맞추고 알린다
+  const paceSynced = session.takePaceSync()
+  if (paceSynced) applyPaceSync(paceSynced)
   if (m.shark) sharkScore.update(m.shark.danger, m.shark.state, session.phase === 'running')
   // 자동 업로드: 출발 90초 뒤와 그 뒤 5분마다 (시뮬레이터 세션도 — 무엇으로 탔는지가 진단의 절반이다).
   // 그 사이 30초마다 보관함에만 넣어 둔다.
@@ -1449,6 +1509,9 @@ function showSummary() {
       curve: thinCurve(baseTrack),
     }
     if (extra) rec.extra = extra
+    // 화면 페이스의 평균 — 다음 '맞춤' 페이스의 재료 (game/personalPace.ts)
+    const lastRow = baseTrack[baseTrack.length - 1]
+    if (lastRow && lastRow.t >= 60 && lastRow.sd > 50) rec.paceSplit = Math.round(((500 * lastRow.t) / lastRow.sd) * 10) / 10
     if (s.mode !== 'classic') {
       rec.mode = s.mode
       rec.modeScore = m.shark ? m.shark.caught : m.rival ? m.rival.passed : 0

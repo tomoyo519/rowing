@@ -31,6 +31,13 @@ export interface StrokeView {
 const BANK_MINI_OFFSET = 15
 const MINI_RING = '#0f1a24'
 
+/**
+ * '내 페이스로 맞추기' 단추를 띄우는 조건: 출발 뒤 이만큼(초) 지났고 페이스 보트와 이만큼(m) 벌어졌을 때.
+ * 60m는 2분 남짓 500m당 5초 어긋난 거리 — 그쯤이면 고른 목표가 오늘의 나와 안 맞는 것이다.
+ */
+const PACE_SYNC_OFFER_AFTER_SEC = 45
+const PACE_SYNC_OFFER_GAP_M = 60
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
 function ema(prev: number, next: number, dt: number, tau: number) {
@@ -54,6 +61,8 @@ export class RaceHud {
   private course: Course | null = null
   private path: CoursePath | null = null
   private total = 1
+  /** '내 페이스로 맞추기' 단추가 지금 보이는지 */
+  private syncOffered = false
   private text = new Map<string, string>()
   private cls = new Map<string, string>()
   private dispSplit = Infinity
@@ -121,6 +130,8 @@ export class RaceHud {
     this.markers = { zoneAlong: null, zoneActive: false, swanAlong: null }
     this.ghostLabel = '내 최고'
     this.mode = mode
+    this.syncOffered = false
+    $('pace-sync').hidden = true
     $('ghost-gap').classList.toggle('on', hasGhost)
     this.renderLegend()
     this.setText('gap-k', mode === 'shark' ? '상어까지' : gameModeById(mode).actor)
@@ -374,6 +385,14 @@ export class RaceHud {
     } else {
       this.setText('s-gap', `${gap >= 0 ? '▲' : '▼'} ${Math.abs(gap)} m`)
       this.setClass('gap-chip', `gap-chip glass ${gap >= 0 ? 'ahead' : 'behind'}`)
+    }
+    // 페이스 보트가 멀어지면(클래식에서만 — 페이스 보트가 있는 모드) '내 페이스로 맞추기'를 띄운다.
+    // 멀리 있는 기준은 기준 구실을 못 한다: 뒤로 160m를 넘으면 화면에서도 사라진다
+    const offerSync = running && !m.shark && !m.rival && !m.stalled
+      && m.elapsed >= PACE_SYNC_OFFER_AFTER_SEC && m.remaining > 0 && Math.abs(m.gap) >= PACE_SYNC_OFFER_GAP_M
+    if (offerSync !== this.syncOffered) {
+      this.syncOffered = offerSync
+      $('pace-sync').hidden = !offerSync
     }
     // 점수 칩: 잡힌 횟수 / 추월 수. 바뀔 때 한 번 튄다
     const score = m.shark ? m.shark.caught : m.rival ? m.rival.passed : -1

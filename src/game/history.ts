@@ -48,6 +48,12 @@ export interface SessionRecord {
   /** 이 로잉 직전에 한 준비 운동 (스쿼트·코어). 없으면 하지 않았다 */
   prep?: { label: string; seconds: number; squats: number }
   /**
+   * 화면 페이스의 평균 (초/500m) — 화면에 보인 속도를 적분한 거리로 낸 스플릿.
+   * 기기 페이스를 그대로 믿는 콘솔에서는 거리로 낸 avgSplit과 10~20% 어긋날 수 있다. 페이스 보트는 화면 페이스와 견주므로
+   * 맞춤 페이스(personalPace.ts)는 이 값을 쓴다. 없으면 이 값이 생기기 전 기록
+   */
+  paceSplit?: number
+  /**
    * 코스를 완주한 뒤 이어서 더 탄 만큼 ("10분 더"). 위의 distance·elapsed·avgSplit·curve는 코스 완주 시점의 값 그대로라
    * 개인 최고·고스트 비교가 연장과 섞이지 않는다.
    */

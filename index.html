@@ -244,7 +244,8 @@
   .course .est b i { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 3px; font-family: -apple-system, system-ui, sans-serif; }
   .course .est span { font-size: 11px; color: var(--muted); text-align: right; }
 
-  .tiers { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; }
+  .tiers { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 12px; }
+  @media (max-width: 640px) { .tiers { grid-template-columns: repeat(3, 1fr); } }
   .tier {
     padding: 13px 8px; border-radius: 12px; text-align: center;
     background: var(--panel); border: 1px solid var(--line); transition: border-color .15s, box-shadow .15s;
@@ -446,6 +447,12 @@
   .gap-chip small { font-size: 11px; color: var(--ink-3); font-weight: 600; }
   .gap-chip b { font-size: 21px; font-weight: 760; color: #fff; }
   .gap-chip.ahead b { color: var(--st-ahead-ink); } .gap-chip.behind b { color: var(--st-behind-ink); }
+  .pace-sync {
+    pointer-events: auto; width: 100%; min-height: 36px; padding: 0 10px; border-radius: var(--r-sm);
+    background: rgba(53,194,165,.20); border: 1px solid rgba(53,194,165,.65); color: #fff;
+    font-size: 12.5px; font-weight: 700; white-space: nowrap; transition: background .12s, transform .08s;
+  }
+  .pace-sync:active { background: rgba(53,194,165,.4); transform: scale(.97); }
   .gap-chip.ghost { display: none; padding: 4px 12px; }
   .gap-chip.ghost.on { display: flex; }
   .gap-chip.ghost small { color: var(--gold); }
@@ -1423,6 +1430,8 @@
           <div class="mini-legend" id="mini-legend"></div>
         </div>
         <div class="gap-chip glass" id="gap-chip"><small id="gap-k">페이스 보트</small><b class="num" id="s-gap">—</b></div>
+        <!-- 페이스 보트가 60m 넘게 벌어지면 뜬다: 최근 1분의 내 페이스를 목표로 삼고 페이스 보트를 옆으로 부른다 (Session.syncPace) -->
+        <button class="pace-sync" id="pace-sync" type="button" hidden>내 페이스로 맞추기</button>
         <!-- 상어 모드의 잡힌 횟수 / 추월 모드의 추월 수 -->
         <div class="gap-chip glass score" id="mode-chip"><small id="mode-chip-k"></small><b class="num" id="mode-chip-v">0</b></div>
         <div class="gap-chip glass ghost" id="ghost-gap"><small>내 최고</small><b class="num" id="s-ghost-gap">—</b></div>

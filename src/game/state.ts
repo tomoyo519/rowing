@@ -120,11 +120,46 @@ const PACE_CHECK_MIN_SPEED = 1.0
  * 목표와 같으면 페이스 보트는 옆에 있다 — 정의상 그렇다. 기기 거리는 기록(거리·평균 스플릿)에만 쓴다.
  * 상어·라이벌도 같은 '속도 적분 거리'(speedDistance)를 기준으로 쫓고 달아난다.
  */
-/** 레이스 중 바꿀 수 있는 기준 스플릿의 범위 (초/500m) */
-export const BASE_SPLIT_MIN = 90
+/**
+ * 레이스 중 바꿀 수 있는 기준 스플릿의 범위 (초/500m).
+ * 하한이 1:30이던 때엔 거리를 후하게 치는 콘솔(EXCIDER ER: 30분 평균 1:38.6)에서 센 구간의 목표를 따라갈 여유가 없었다.
+ */
+export const BASE_SPLIT_MIN = 70
 export const BASE_SPLIT_MAX = 240
 /** 레이스 중 목표 페이스를 한 번에 옮기는 폭 (초/500m) */
 export const BASE_SPLIT_STEP = 5
+/*
+ * 페이스 보트를 내 페이스에 맞추기 (syncPace).
+ *
+ * 콘솔마다 같은 힘에 찍는 페이스가 다르다 — 어떤 콘솔은 1:38을, 어떤 콘솔은 2:20을 보인다. 고정된 티어(2:30~1:45)만으로는
+ * 페이스 보트가 출발 몇 분 만에 시야 밖으로 밀려나 기준 구실을 못 한다("권장 속도대로 가는데 그림자가 안 보인다").
+ * 그래서 내가 실제로 낸 화면 페이스를 기준 스플릿으로 삼고, 페이스 보트를 내 옆으로 다시 데려온다.
+ */
+/** 맞출 때 돌아보는 시간 (초) */
+export const PACE_SYNC_WINDOW_SEC = 60
+/**
+ * 돌아본 구간을 이만큼(초)씩 잘라 토막마다 속도를 재고, 젓고 있던 토막(PACE_SYNC_MIN_SPEED m/s 이상)의 중앙값을 내 페이스로 본다.
+ * 통째로 평균 내면 쉬던 시간이 섞여 엉뚱하게 느린 기준이 잡힌다. 토막이 둘 미만이거나 젓던 토막이 PACE_SYNC_ROWING_SHARE에 못 미치면 맞추지 않는다.
+ */
+const PACE_SYNC_BUCKET_SEC = 10
+const PACE_SYNC_MIN_SPEED = 1.2
+const PACE_SYNC_ROWING_SHARE = 0.8
+/** 자동 맞춤이 건너뛰는 출발 직후 구간 (초) — 플라이휠을 돌려 올리는 동안은 페이스가 아니다 */
+const AUTO_PACE_SKIP_SEC = 30
+/** 자동 맞춤을 처음 시도하는 시각 (초). 그때 젓고 있지 않았으면 AUTO_PACE_RETRY_SEC마다 다시 보고, AUTO_PACE_GIVE_UP_SEC를 넘기면 그만둔다 */
+export const AUTO_PACE_AT_SEC = 90
+const AUTO_PACE_RETRY_SEC = 30
+const AUTO_PACE_GIVE_UP_SEC = 300
+
+/** syncPace의 결과 */
+export interface PaceSync {
+  /** 새 기준 스플릿 (초/500m, 강도 1.0 기준) */
+  base: number
+  /** 돌아본 구간의 내 화면 페이스 (초/500m) */
+  split: number
+  /** 자동 맞춤(맞춤 티어)인지, 사람이 누른 것인지 */
+  auto: boolean
+}
 
 /** 지금 속도를 어디서 얻었는지. 'distance'면 기기 페이스가 없거나 믿을 수 없어 거리 증가분으로 잰 것이다. */
 export type SpeedSource = 'pace' | 'power' | 'distance' | 'none'
@@ -207,6 +242,13 @@ export class Session {
   holdAtEnd = false
   /** 끝에 닿아 바깥의 결정을 기다리는 중 */
   reachedEnd = false
+  /**
+   * 자동 맞춤(맞춤 티어인데 참고할 지난 기록이 없을 때): 이 시각(초)에 그동안의 내 페이스로 기준 스플릿을 잡고
+   * 페이스 보트를 옆에 둔다. null이면 하지 않는다. 한 번 맞추면 null로 돌아간다.
+   */
+  autoPaceAt: number | null = null
+  /** 방금 자동으로 맞춘 결과 — 바깥(HUD)이 takePaceSync()로 한 번 가져가 알린다 */
+  private pendingPaceSync: PaceSync | null = null
 
   private lastPower = 0
   private lastSample: RowerSample | null = null
@@ -322,6 +364,7 @@ export class Session {
     this.paceSpeed = this.paceTarget()
     this.speedDistance = 0
     this.lead = 0
+    this.pendingPaceSync = null
     this.stoppedForStagnation = false
     // 페이스 신뢰 판정(paceDistrusted)은 기기에 대한 지식이라 지우지 않는다 — 카운트다운 중 들어온 샘플로 이미 판정돼 있을 수 있다.
     this.speedSource = 'none'
@@ -347,6 +390,55 @@ export class Session {
     const clamped = Math.min(BASE_SPLIT_MAX, Math.max(BASE_SPLIT_MIN, Math.round(split)))
     this.baseSplit = clamped
     return clamped
+  }
+
+  /**
+   * 최근 windowSec초의 내 화면 페이스를 기준 스플릿으로 삼고, 페이스 보트를 내 옆으로 데려온다.
+   * 기준 스플릿은 강도 1.0일 때의 값이라, 돌아본 구간의 평균 강도를 곱해 되돌린다 (가벼운 구간에서 잰 페이스는 그만큼 빠른 기준이 된다).
+   * 그 구간에 제대로 젓지 않았으면 아무것도 바꾸지 않고 null을 돌려준다.
+   * @param skipBefore 이 시각(초) 앞의 기록은 보지 않는다 — 자동 맞춤이 출발 직후를 건너뛸 때 쓴다
+   */
+  syncPace(windowSec = PACE_SYNC_WINDOW_SEC, skipBefore = 0, auto = false): PaceSync | null {
+    if (this.phase !== 'running') return null
+    const from = Math.max(skipBefore, this.elapsed - windowSec)
+    const rows = this.track.filter(r => r.t >= from)
+    if (rows.length < 2) return null
+    // 토막마다의 속도 — 최근 쪽부터 자른다 (가장 오래된 자투리는 버린다)
+    const speeds: number[] = []
+    let end = rows[rows.length - 1]!
+    for (let i = rows.length - 2; i >= 0; i--) {
+      const row = rows[i]!
+      if (end.t - row.t >= PACE_SYNC_BUCKET_SEC) {
+        speeds.push((end.sd - row.sd) / (end.t - row.t))
+        end = row
+      }
+    }
+    const rowing = speeds.filter(v => v >= PACE_SYNC_MIN_SPEED).sort((a, b) => a - b)
+    if (speeds.length < 2 || rowing.length < Math.max(2, Math.ceil(speeds.length * PACE_SYNC_ROWING_SHARE))) return null
+    const mid = rowing.length >> 1
+    const speed = rowing.length % 2 ? rowing[mid]! : (rowing[mid - 1]! + rowing[mid]!) / 2
+    const split = 500 / speed
+    const base = this.setBaseSplit(split * meanIntensityBetween(this.course.profile, end.t, rows[rows.length - 1]!.t))
+    this.recenterPace()
+    return { base, split, auto }
+  }
+
+  /**
+   * 페이스 보트를 내 옆으로 데려온다 — 차이를 0으로 돌리고, 지금 목표 속도로 곧장 달리게 한다 (관성으로 따라붙기를 기다리지 않는다).
+   * 기준 스플릿은 건드리지 않는다.
+   */
+  recenterPace() {
+    if (this.phase !== 'running') return
+    this.lead = 0
+    this.paceDistance = this.boat.distance
+    this.paceSpeed = this.paceTarget()
+  }
+
+  /** 자동 맞춤이 방금 일어났으면 그 결과를 한 번 돌려준다 (가져가면 비운다) */
+  takePaceSync(): PaceSync | null {
+    const r = this.pendingPaceSync
+    this.pendingPaceSync = null
+    return r
   }
 
   /**
@@ -865,6 +957,17 @@ export class Session {
         t: sec, d: m.distance, sd: this.speedDistance, split: m.split, spm: m.spm, power: m.power,
         gap: m.gap, hr: m.heartRate ?? 0,
       })
+    }
+
+    // 자동 맞춤: 출발 직후를 건너뛴 내 페이스로 기준을 잡는다. 그때 젓고 있지 않았으면 조금 뒤 다시 본다
+    if (this.autoPaceAt !== null && this.elapsed >= this.autoPaceAt) {
+      const synced = this.syncPace(PACE_SYNC_WINDOW_SEC, AUTO_PACE_SKIP_SEC, true)
+      if (synced) {
+        this.autoPaceAt = null
+        this.pendingPaceSync = synced
+      } else {
+        this.autoPaceAt = this.elapsed + AUTO_PACE_RETRY_SEC <= AUTO_PACE_GIVE_UP_SEC ? this.elapsed + AUTO_PACE_RETRY_SEC : null
+      }
     }
 
     if (this.elapsed >= this.durationSec) {

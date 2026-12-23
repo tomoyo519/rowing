@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { Session } from './state'
+import { Session, AUTO_PACE_AT_SEC } from './state'
 import { COURSES } from './courses'
 import { thinCurve } from './history'
 import type { RowerSample } from '../types'
@@ -35,9 +35,11 @@ interface RunResult {
  * @param minutes 젓는 시간 (가운데 20초는 쉰다)
  * @param speed   콘솔이 거리로 드러내는 평균 속도 (m/s). 기본은 목표 2:15 그대로
  * @param spm     스트로크 레이트
+ * @param prepare 출발 전에 세션을 손본다 (맞춤 페이스 켜기 등)
  */
-function ride(console_: Console, hz = 2, minutes = 15, pause = true, speed = TRUE_SPEED, spm = SPM): RunResult {
+function ride(console_: Console, hz = 2, minutes = 15, pause = true, speed = TRUE_SPEED, spm = SPM, prepare?: (s: Session) => void): RunResult {
   const s = new Session(steady, TARGET)
+  prepare?.(s)
   const dt = 1 / hz
   const frame = 1 / 60
   const step = () => { for (let k = 0; k < Math.round(dt / frame); k++) s.update(frame) }
@@ -272,6 +274,20 @@ describe('EXCIDER ER 흉내 (스트로크 필드 없음 · 페이스가 거리�
         const rows = s.track.filter(r => r.t > 30 && (r.t < 440 || r.t > 520))
         const rowing = rows.filter(r => r.spm >= 16 && r.spm <= 40)
         expect(rowing.length / rows.length).toBeGreaterThan(0.95)
+      })
+
+      it('고정 티어(2:15)로는 페이스 보트가 멀리 사라지지만, 맞춤이면 끝까지 보이는 거리에 있다', () => {
+        // 고정 티어: 15분 뒤 1km 가까이 앞서 있다 — 뒤로 160m를 넘으면 화면에서 사라진다
+        expect(m.gap).toBeGreaterThan(900)
+        const auto = ride(spec.make(), spec.hz, 15, true, EXCIDER_SPEED, EXCIDER_SPM, x => { x.autoPaceAt = AUTO_PACE_AT_SEC })
+        // 출발 1분 30초쯤 내 페이스(약 1:39)로 기준이 잡힌다
+        expect(Math.abs(auto.s.baseSplit - EXCIDER_SPLIT)).toBeLessThan(5)
+        expect(auto.s.autoPaceAt).toBeNull()
+        const after = auto.s.track.filter(r => r.t >= AUTO_PACE_AT_SEC + 5)
+        expect(after.length).toBeGreaterThan(700)
+        // 보이는 범위: 페이스 보트가 내 뒤 160m ~ 앞 320m (view.ts ACTOR_BEHIND_M · ACTOR_AHEAD_M). 가운데 20초 쉰 만큼(약 100m)은 뒤처진다
+        expect(Math.max(...after.map(r => r.gap))).toBeLessThan(160)
+        expect(Math.min(...after.map(r => r.gap))).toBeGreaterThan(-320)
       })
     })
   }
