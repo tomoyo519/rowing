@@ -192,6 +192,8 @@ export class PrepRunner {
 
   get step(): PrepStep | null { return this.done ? null : this.steps[this.index] ?? null }
   get next(): PrepStep | null { return this.steps[this.index + 1] ?? null }
+  /** 횟수 운동에서 지금 하는 한 번의 진행 (0~1) — 화면의 동작 그림이 박자에 맞춰 움직인다 */
+  get repPhase(): number { return Math.max(0, Math.min(1, this.repAcc)) }
 
   /** 지금 단계의 박자 (분당 횟수). 횟수 단계가 아니면 0 */
   get tempo(): number {

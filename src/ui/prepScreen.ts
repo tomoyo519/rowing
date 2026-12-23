@@ -5,6 +5,7 @@ import {
 import { addCoins, loadWallet, saveWallet } from '../game/wallet'
 import { formatClock } from '../game/physics'
 import type { PrepCues } from '../audio/prepCues'
+import { figurePose, PrepFigure } from './prepFigure'
 
 /**
  * 로잉 전 운동 화면 — 스쿼트·코어 안내.
@@ -36,6 +37,9 @@ export class PrepScreen {
   private finished = false
   private summary: PrepSummary | null = null
   private wired = false
+  private figure: PrepFigure | null = null
+  /** 동작 그림의 숨쉬기 시계 (초) — 일시정지 중에는 멈춘다 */
+  private figureTime = 0
 
   constructor(private readonly cues: PrepCues) {}
 
@@ -90,6 +94,7 @@ export class PrepScreen {
   update(dt: number) {
     const r = this.runner
     if (!r || this.finished) return
+    if (!r.paused) this.figureTime += dt
     this.apply(r.update(dt))
   }
 
@@ -152,6 +157,10 @@ export class PrepScreen {
       this.setText('prep-num', String(Math.ceil(r.remaining - 1e-9)))
       this.setText('prep-of', '초')
     }
+    // 동작 그림: 지금 동작을 박자에 맞춰 따라 한다. 휴식 중에는 서서 쉰다
+    this.figure ??= new PrepFigure(document.getElementById('prep-fig') as unknown as SVGSVGElement | null)
+    this.figure.draw(figurePose(step.kind === 'rest' ? null : step.id, step.kind === 'reps' ? r.repPhase : 0, r.count, this.figureTime))
+
     $('prep-ring').style.strokeDashoffset = (1 - Math.max(0, Math.min(1, r.progress))).toFixed(3)
 
     const next = r.next

@@ -783,6 +783,16 @@
   .prep-name { font-size: clamp(30px, 5vh, 46px); font-weight: 800; letter-spacing: -.02em; }
   .prep-note { font-size: 15px; color: var(--muted); min-height: 22px; max-width: 640px; line-height: 1.45; }
   .prep-ring-wrap { position: relative; width: min(46vh, 70vw, 400px); aspect-ratio: 1; display: grid; place-items: center; margin: 6px 0; }
+  /* 동작 그림(졸라맨)과 숫자 고리를 나란히 — 좁으면 그림이 위로 올라간다 */
+  .prep-stage { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: clamp(8px, 4vw, 48px); }
+  .prep-fig { width: min(40vh, 34vw, 340px); aspect-ratio: 1; flex: none; }
+  .prep-fig path, .prep-fig line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .prep-fig .floor { stroke: rgba(255,255,255,.16); stroke-width: 1; }
+  .prep-fig .near { stroke: var(--text); stroke-width: 3.2; }
+  .prep-fig .far { stroke: var(--muted); stroke-width: 3.2; }
+  .prep-fig .head { fill: var(--text); }
+  .prep-run[data-kind="rest"] .prep-fig { opacity: .45; }
+  .prep-run.paused .prep-fig { opacity: .45; }
   .prep-ring-svg { position: absolute; inset: 0; transform: rotate(-90deg); }
   .prep-ring-svg circle { fill: none; stroke-width: 5; }
   .prep-ring-svg .bg { stroke: rgba(255,255,255,.10); }
@@ -1286,9 +1296,17 @@
     <div class="prep-main">
       <div class="prep-name" id="prep-name">준비</div>
       <div class="prep-note" id="prep-note"></div>
+      <div class="prep-stage">
+      <svg class="prep-fig" id="prep-fig" viewBox="0 0 100 100" role="img" aria-label="동작 그림">
+        <line class="floor" x1="6" y1="89.5" x2="94" y2="89.5"/>
+        <path class="far" d=""/>
+        <path class="near" d=""/>
+        <circle class="head" cx="50" cy="14" r="6"/>
+      </svg>
       <div class="prep-ring-wrap">
         <svg class="prep-ring-svg" viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="46"/><circle class="fg" id="prep-ring" cx="50" cy="50" r="46" pathLength="1"/></svg>
         <div class="prep-count"><span class="prep-num num" id="prep-num" aria-live="off">0</span><span class="prep-of num" id="prep-of"></span></div>
+      </div>
       </div>
       <div class="prep-next" id="prep-next"></div>
     </div>
