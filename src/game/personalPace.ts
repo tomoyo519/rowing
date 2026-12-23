@@ -1,6 +1,7 @@
 import { COURSES } from './courses'
 import type { SessionRecord } from './history'
 import { meanIntensityBetween } from './profile'
+import { BASE_SPLIT_MAX, BASE_SPLIT_MIN } from './state'
 
 /**
  * 맞춤 페이스 — 페이스 보트의 기준 스플릿을 내 최근 기록에서 잡는다.
@@ -32,17 +33,38 @@ export function baseEquivalent(r: Pick<SessionRecord, 'courseId' | 'elapsed' | '
   return split * mean
 }
 
+export interface PersonalPace {
+  /** 내 기준 스플릿 (초/500m, 정수) */
+  split: number
+  /**
+   * 쓴 기록이 모두 화면 페이스의 평균(paceSplit)을 갖고 있는지.
+   * 예전 빌드의 기록은 거리로 낸 평균 스플릿뿐이라, 페이스와 거리를 따로 치는 콘솔에서는 화면 페이스와 다를 수 있다 —
+   * false면 이 값으로 출발하되 달리면서 한 번 다시 맞춘다 (Session.autoPaceAt).
+   */
+  measured: boolean
+}
+
 /**
- * 최근 기록(최대 PERSONAL_PACE_SESSIONS번)에서 낸 내 기준 스플릿 (초/500m, 정수). 쓸 기록이 없으면 null.
- * @param history 최신순
+ * 최근 기록(최대 PERSONAL_PACE_SESSIONS번)에서 낸 내 페이스. 쓸 기록이 없으면 null.
+ * @param history 순서는 상관없다 (날짜로 다시 줄 세운다)
  */
-export function personalBaseSplit(history: readonly SessionRecord[], sessions = PERSONAL_PACE_SESSIONS): number | null {
+export function personalPace(history: readonly SessionRecord[], sessions = PERSONAL_PACE_SESSIONS): PersonalPace | null {
   const recent: number[] = []
+  let measured = true
   for (const r of [...history].sort((a, b) => b.at.localeCompare(a.at))) {
     const base = baseEquivalent(r)
-    if (base !== null) recent.push(base)
+    if (base === null) continue
+    recent.push(base)
+    if (r.paceSplit === undefined) measured = false
     if (recent.length >= sessions) break
   }
   if (!recent.length) return null
-  return Math.round(recent.reduce((a, b) => a + b, 0) / recent.length)
+  // 레이스가 받는 기준 스플릿의 범위 안으로 — 티어에 보이는 숫자와 실제 출발하는 숫자가 같아야 한다
+  const mean = recent.reduce((a, b) => a + b, 0) / recent.length
+  return { split: Math.min(BASE_SPLIT_MAX, Math.max(BASE_SPLIT_MIN, Math.round(mean))), measured }
+}
+
+/** 최근 기록에서 낸 내 기준 스플릿 (초/500m, 정수). 쓸 기록이 없으면 null. */
+export function personalBaseSplit(history: readonly SessionRecord[], sessions = PERSONAL_PACE_SESSIONS): number | null {
+  return personalPace(history, sessions)?.split ?? null
 }

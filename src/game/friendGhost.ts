@@ -4,10 +4,10 @@ import type { GameModeId } from './modes'
 import { apiUrl, appUrl } from '../apiBase'
 
 /**
- * 친구 고스트 — 기록 하나를 링크로 공유하면 상대가 같은 코스에서 내 고스트와 탄다.
+ * 친구 고스트 — 기록 하나를 링크로 공유하면 상대가 같은 코스에서 내 기록과 견주며 탄다.
  *
  * 요약 화면의 "공유 링크 만들기"가 곡선(1분 간격 스플릿)과 거리·시간을 /api/ghost에 올리고 짧은 id를 받는다.
- * 링크(?ghost=id)로 들어오면 코스 선택 화면에 배너가 뜨고, 그 코스를 타면 내 최고 기록 대신 친구가 옆 레인에 선다.
+ * 링크(?ghost=id)로 들어오면 코스 선택 화면에 배너가 뜨고, 그 코스를 타면 '내 최고' 칩 자리에 친구 기록과의 차이가 나온다.
  */
 export interface SharedGhost {
   id: string

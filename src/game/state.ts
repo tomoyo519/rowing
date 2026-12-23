@@ -150,15 +150,30 @@ const AUTO_PACE_SKIP_SEC = 30
 export const AUTO_PACE_AT_SEC = 90
 const AUTO_PACE_RETRY_SEC = 30
 const AUTO_PACE_GIVE_UP_SEC = 300
+/*
+ * 따라오기 (맞춤 티어): 페이스 보트가 화면에서 벗어날 만큼 벌어지면 내 페이스에 다시 맞춰 옆으로 데려온다.
+ * 젓는 동안에는 손이 손잡이에 있어 화면의 단추("내 페이스로 맞추기")를 누를 수 없다 — 맞춤을 골랐다면 페이스 보트가 스스로 따라와야 한다
+ * ("그림자가 나를 안 따라온다").
+ */
+/** 이만큼(m) 벌어지면 다시 맞춘다 — 카메라가 두 보트를 한 화면에 잡는 범위(view.ts FRAME_M)와 같다 */
+export const PACE_FOLLOW_GAP_M = 90
+/** 맞추려 했는데 그때 젓고 있지 않았으면 이만큼(초) 뒤에 다시 본다 */
+const PACE_FOLLOW_RETRY_SEC = 10
+/** 끝나기 직전(초)에는 다시 맞추지 않는다 — 결승선이 코앞에서 옮겨지면 헷갈린다 */
+const PACE_FOLLOW_QUIET_END_SEC = 30
+
+/** 왜 맞췄는지: calibrate = 출발 직후의 자동 맞춤, follow = 따라오기(벌어져서), manual = 사람이 단추를 눌러서 */
+export type PaceSyncKind = 'calibrate' | 'follow' | 'manual'
 
 /** syncPace의 결과 */
 export interface PaceSync {
   /** 새 기준 스플릿 (초/500m, 강도 1.0 기준) */
   base: number
-  /** 돌아본 구간의 내 화면 페이스 (초/500m) */
-  split: number
-  /** 자동 맞춤(맞춤 티어)인지, 사람이 누른 것인지 */
-  auto: boolean
+  /** 돌아본 구간의 내 화면 페이스 (초/500m). 그 구간에 쉬어서 못 쟀으면 null — 목표는 그대로 두고 자리만 옮긴 것이다 */
+  split: number | null
+  kind: PaceSyncKind
+  /** 맞추기 직전의 차이 (m). +면 내가 앞서 있었다 */
+  gap: number
 }
 
 /** 지금 속도를 어디서 얻었는지. 'distance'면 기기 페이스가 없거나 믿을 수 없어 거리 증가분으로 잰 것이다. */
@@ -177,8 +192,15 @@ export interface Metrics {
   strokeCount: number
   heartRate?: number
   calories?: number
-  /** 페이스 보트 대비 거리차 (m). +면 앞서는 중 */
+  /** 페이스 보트 대비 거리차 (m). +면 앞서는 중. 화면의 페이스 보트 자리다 — 다시 맞추면 0으로 돌아간다 */
   gap: number
+  /**
+   * 세션 전체의 페이스 보트 대비 (m) — 다시 맞출 때마다 그때까지의 차이를 더해 둔 값 + 지금 차이.
+   * 요약·기록은 이 값을 쓴다. 다시 맞춘 적이 없으면 gap과 같다.
+   */
+  gapTotal: number
+  /** 따라오기가 켜져 있는지 — 켜져 있으면 "내 페이스로 맞추기" 단추는 필요 없다 */
+  paceFollows: boolean
   /** 페이스 보트의 현재 속도 (m/s) */
   paceSpeed: number
   progress: number
@@ -247,6 +269,13 @@ export class Session {
    * 페이스 보트를 옆에 둔다. null이면 하지 않는다. 한 번 맞추면 null로 돌아간다.
    */
   autoPaceAt: number | null = null
+  /**
+   * 따라오기 (맞춤 티어): 켜면 페이스 보트가 PACE_FOLLOW_GAP_M 넘게 벌어질 때마다 내 페이스에 다시 맞춰 옆으로 데려온다.
+   * 첫 자동 맞춤(autoPaceAt)이 걸려 있으면 그게 끝난 뒤부터 본다.
+   */
+  followPace = false
+  /** 따라오기를 다시 시도할 수 있는 시각 (초) */
+  private nextFollowAt = 0
   /** 방금 자동으로 맞춘 결과 — 바깥(HUD)이 takePaceSync()로 한 번 가져가 알린다 */
   private pendingPaceSync: PaceSync | null = null
 
@@ -318,6 +347,8 @@ export class Session {
   speedDistance = 0
   /** 페이스 보트 대비 리드 (m) = ∫(내 화면 속도 − 페이스 보트 속도). +면 앞 */
   private lead = 0
+  /** 페이스 보트를 옆으로 데려올 때마다 그때까지의 리드를 여기 쌓는다 (출발 직후의 자동 맞춤은 빼고) — metrics().gapTotal */
+  private leadBanked = 0
   /** 상어 추격 모드의 상어. 목표 속도로 쫓아오며 가끔 덮친다 */
   readonly shark: SharkChase | null
   /** 추월 레이스 모드의 라이벌 */
@@ -364,6 +395,8 @@ export class Session {
     this.paceSpeed = this.paceTarget()
     this.speedDistance = 0
     this.lead = 0
+    this.leadBanked = 0
+    this.nextFollowAt = 0
     this.pendingPaceSync = null
     this.stoppedForStagnation = false
     // 페이스 신뢰 판정(paceDistrusted)은 기기에 대한 지식이라 지우지 않는다 — 카운트다운 중 들어온 샘플로 이미 판정돼 있을 수 있다.
@@ -397,8 +430,9 @@ export class Session {
    * 기준 스플릿은 강도 1.0일 때의 값이라, 돌아본 구간의 평균 강도를 곱해 되돌린다 (가벼운 구간에서 잰 페이스는 그만큼 빠른 기준이 된다).
    * 그 구간에 제대로 젓지 않았으면 아무것도 바꾸지 않고 null을 돌려준다.
    * @param skipBefore 이 시각(초) 앞의 기록은 보지 않는다 — 자동 맞춤이 출발 직후를 건너뛸 때 쓴다
+   * @param kind 왜 맞추는지. calibrate면 그때까지의 차이는 버린다(맞지 않는 기준으로 쌓인 값이다). 나머지는 gapTotal에 쌓는다
    */
-  syncPace(windowSec = PACE_SYNC_WINDOW_SEC, skipBefore = 0, auto = false): PaceSync | null {
+  syncPace(windowSec = PACE_SYNC_WINDOW_SEC, skipBefore = 0, kind: PaceSyncKind = 'manual'): PaceSync | null {
     if (this.phase !== 'running') return null
     const from = Math.max(skipBefore, this.elapsed - windowSec)
     const rows = this.track.filter(r => r.t >= from)
@@ -419,19 +453,41 @@ export class Session {
     const speed = rowing.length % 2 ? rowing[mid]! : (rowing[mid - 1]! + rowing[mid]!) / 2
     const split = 500 / speed
     const base = this.setBaseSplit(split * meanIntensityBetween(this.course.profile, end.t, rows[rows.length - 1]!.t))
-    this.recenterPace()
-    return { base, split, auto }
+    const gap = this.lead
+    this.placeAlongside(kind !== 'calibrate')
+    return { base, split, kind, gap }
   }
 
   /**
    * 페이스 보트를 내 옆으로 데려온다 — 차이를 0으로 돌리고, 지금 목표 속도로 곧장 달리게 한다 (관성으로 따라붙기를 기다리지 않는다).
-   * 기준 스플릿은 건드리지 않는다.
+   * 기준 스플릿은 건드리지 않는다. 그때까지의 차이는 gapTotal에 남는다.
    */
   recenterPace() {
+    this.placeAlongside(true)
+  }
+
+  /** @param bank 그때까지의 차이를 세션 합계(gapTotal)에 남길지 */
+  private placeAlongside(bank: boolean) {
     if (this.phase !== 'running') return
+    if (bank) this.leadBanked += this.lead
     this.lead = 0
     this.paceDistance = this.boat.distance
     this.paceSpeed = this.paceTarget()
+  }
+
+  /**
+   * 따라오기에서 페이스를 못 쟀을 때(돌아본 구간에 쉬었다): 지금 다시 젓고 있으면 목표는 그대로 두고 페이스 보트만 옆으로 데려온다.
+   * 아직 쉬는 중이면 아무것도 하지 않는다 — 데려와 봐야 곧바로 다시 멀어진다.
+   */
+  private rejoinPace(): PaceSync | null {
+    const last = this.track[this.track.length - 1]
+    if (!last) return null
+    const from = this.track.find(r => r.t >= last.t - PACE_SYNC_BUCKET_SEC)
+    if (!from || last.t - from.t < PACE_SYNC_BUCKET_SEC) return null
+    if ((last.sd - from.sd) / (last.t - from.t) < PACE_SYNC_MIN_SPEED) return null
+    const gap = this.lead
+    this.placeAlongside(true)
+    return { base: this.baseSplit, split: null, kind: 'follow', gap }
   }
 
   /** 자동 맞춤이 방금 일어났으면 그 결과를 한 번 돌려준다 (가져가면 비운다) */
@@ -961,13 +1017,24 @@ export class Session {
 
     // 자동 맞춤: 출발 직후를 건너뛴 내 페이스로 기준을 잡는다. 그때 젓고 있지 않았으면 조금 뒤 다시 본다
     if (this.autoPaceAt !== null && this.elapsed >= this.autoPaceAt) {
-      const synced = this.syncPace(PACE_SYNC_WINDOW_SEC, AUTO_PACE_SKIP_SEC, true)
+      const synced = this.syncPace(PACE_SYNC_WINDOW_SEC, AUTO_PACE_SKIP_SEC, 'calibrate')
       if (synced) {
         this.autoPaceAt = null
         this.pendingPaceSync = synced
       } else {
         this.autoPaceAt = this.elapsed + AUTO_PACE_RETRY_SEC <= AUTO_PACE_GIVE_UP_SEC ? this.elapsed + AUTO_PACE_RETRY_SEC : null
       }
+    }
+
+    // 따라오기: 페이스 보트가 화면 밖으로 벌어지면 내 페이스에 다시 맞춘다 (첫 자동 맞춤이 끝난 뒤부터, 끝나기 직전은 빼고).
+    // 돌아본 구간에 쉬어서 페이스를 못 쟀으면, 다시 젓기 시작한 뒤에 자리만 옆으로 옮긴다.
+    if (
+      this.followPace && this.autoPaceAt === null && Math.abs(this.lead) >= PACE_FOLLOW_GAP_M
+      && this.elapsed >= this.nextFollowAt && this.durationSec - this.elapsed > PACE_FOLLOW_QUIET_END_SEC
+    ) {
+      const synced = this.syncPace(PACE_SYNC_WINDOW_SEC, 0, 'follow') ?? this.rejoinPace()
+      if (synced) this.pendingPaceSync = synced
+      else this.nextFollowAt = this.elapsed + PACE_FOLLOW_RETRY_SEC
     }
 
     if (this.elapsed >= this.durationSec) {
@@ -1050,6 +1117,8 @@ export class Session {
       heartRate: this.heartRate(),
       calories: this.lastSample?.totalEnergy,
       gap: d - this.paceDistance,
+      gapTotal: this.leadBanked + (d - this.paceDistance),
+      paceFollows: this.followPace,
       paceSpeed: this.paceSpeed,
       progress: Math.min(1, this.elapsed / this.durationSec),
       targetSplit: this.baseSplit / intensity,

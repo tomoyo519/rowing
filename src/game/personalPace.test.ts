@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { baseEquivalent, personalBaseSplit, PERSONAL_PACE_MIN_SECONDS } from './personalPace'
+import { baseEquivalent, personalBaseSplit, personalPace, PERSONAL_PACE_MIN_SECONDS } from './personalPace'
 import { COURSES } from './courses'
 import { meanIntensity } from './profile'
 import type { SessionRecord } from './history'
@@ -70,5 +70,40 @@ describe('내 기준 스플릿', () => {
 
   it('기록이 하나뿐이면 그 하나가 기준이다 (실기기: 30분 평균 1:38.6)', () => {
     expect(personalBaseSplit([rec({ courseId: 'gone', elapsed: 1800, avgSplit: 98.6 })])).toBe(99)
+  })
+})
+
+describe('내 페이스가 화면 페이스로 잰 값인지 (measured)', () => {
+  it('쓴 기록이 모두 화면 페이스 평균을 갖고 있으면 true', () => {
+    const p = personalPace([
+      rec({ at: '2026-12-22T11:00:00.000Z', courseId: 'gone', avgSplit: 98, paceSplit: 100 }),
+      rec({ at: '2026-12-21T11:00:00.000Z', courseId: 'gone', avgSplit: 99, paceSplit: 102 }),
+    ])!
+    expect(p).toEqual({ split: 101, measured: true })
+  })
+
+  it('예전 빌드의 기록(거리로 낸 평균뿐)이 하나라도 섞이면 false — 달리면서 다시 맞춘다', () => {
+    const old = rec({ at: '2026-12-20T11:00:00.000Z', courseId: 'gone', avgSplit: 98.6 })
+    expect(personalPace([old])).toEqual({ split: 99, measured: false })
+    expect(personalPace([rec({ at: '2026-12-22T11:00:00.000Z', courseId: 'gone', avgSplit: 98, paceSplit: 100 }), old])!.measured).toBe(false)
+  })
+
+  it('쓰지 않은 기록(짧거나 네 번째부터)은 판정에 넣지 않는다', () => {
+    const measured = (at: string) => rec({ at, courseId: 'gone', avgSplit: 100, paceSplit: 100 })
+    const p = personalPace([
+      measured('2026-12-22T11:00:00.000Z'), measured('2026-12-21T11:00:00.000Z'), measured('2026-12-20T11:00:00.000Z'),
+      rec({ at: '2026-12-19T11:00:00.000Z', courseId: 'gone', avgSplit: 100 }),            // 네 번째 — 안 쓴다
+      rec({ at: '2026-12-23T11:00:00.000Z', courseId: 'gone', avgSplit: 100, elapsed: 90 }), // 너무 짧다 — 안 쓴다
+    ])!
+    expect(p.measured).toBe(true)
+  })
+
+  it('기록이 없으면 null', () => {
+    expect(personalPace([])).toBeNull()
+  })
+
+  it('레이스가 받는 범위(1:10~4:00) 안으로 자른다 — 티어에 보이는 숫자로 실제 출발한다', () => {
+    expect(personalPace([rec({ courseId: 'gone', avgSplit: 62 })])!.split).toBe(70)
+    expect(personalPace([rec({ courseId: 'gone', avgSplit: 290 })])!.split).toBe(240)
   })
 })

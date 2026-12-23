@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { Session, AUTO_PACE_AT_SEC } from './state'
+import { Session, AUTO_PACE_AT_SEC, PACE_FOLLOW_GAP_M } from './state'
 import { COURSES } from './courses'
 import { thinCurve } from './history'
 import type { RowerSample } from '../types'
@@ -288,6 +288,17 @@ describe('EXCIDER ER 흉내 (스트로크 필드 없음 · 페이스가 거리�
         // 보이는 범위: 페이스 보트가 내 뒤 160m ~ 앞 320m (view.ts ACTOR_BEHIND_M · ACTOR_AHEAD_M). 가운데 20초 쉰 만큼(약 100m)은 뒤처진다
         expect(Math.max(...after.map(r => r.gap))).toBeLessThan(160)
         expect(Math.min(...after.map(r => r.gap))).toBeGreaterThan(-320)
+      })
+
+      it('맞춤은 따라오기까지 켠다 — 쉬었다 와도 페이스 보트는 한 화면(90m) 안으로 돌아온다', () => {
+        const follow = ride(spec.make(), spec.hz, 15, true, EXCIDER_SPEED, EXCIDER_SPM, x => { x.autoPaceAt = AUTO_PACE_AT_SEC; x.followPace = true })
+        expect(Math.abs(follow.s.baseSplit - EXCIDER_SPLIT)).toBeLessThan(5)
+        const after = follow.s.track.filter(r => r.t >= AUTO_PACE_AT_SEC + 5)
+        // 가운데 20초 쉬는 동안만 잠깐 벌어진다 (약 100m) — 다시 젓기 시작하면 10초쯤 뒤 옆으로 온다
+        expect(Math.max(...after.map(r => Math.abs(r.gap)))).toBeLessThan(200)
+        expect(after.filter(r => Math.abs(r.gap) <= PACE_FOLLOW_GAP_M).length / after.length).toBeGreaterThan(0.95)
+        const tail = after.filter(r => r.t >= 15 * 60 / 2 + 60)
+        expect(Math.max(...tail.map(r => Math.abs(r.gap)))).toBeLessThan(PACE_FOLLOW_GAP_M)
       })
     })
   }

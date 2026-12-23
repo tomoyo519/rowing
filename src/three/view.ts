@@ -8,7 +8,7 @@ import { World, type AmbientPresence } from './world'
 import { markReflective, PlanarReflection } from './reflection'
 import { initialQuality, QUALITY_PRESETS, QualityGovernor, type QualitySettings, type QualityTier } from './quality'
 import { applyAnisotropy } from './textures'
-import { Rig, COLORS_PLAYER, COLORS_PACE, COLORS_GHOST, COLORS_RIVALS, type RigBody, type RigColors } from './rig'
+import { Rig, COLORS_PLAYER, COLORS_PACE, COLORS_RIVALS, type RigBody, type RigColors } from './rig'
 import { Shark } from './shark'
 import { projectedDistance } from '../game/courses'
 import { splitToSpeed } from '../game/physics'
@@ -17,7 +17,6 @@ import {
   createCoursePath,
   localPathPoint,
   PACE_LANE_OFFSET,
-  GHOST_LANE_OFFSET,
   PLAYER_LANE_OFFSET,
   SHARK_LANE_OFFSET,
   type CoursePath,
@@ -31,7 +30,26 @@ import { SHARK_BITE_REACH } from '../game/modes'
  */
 const ACTOR_AHEAD_M = 320
 const ACTOR_BEHIND_M = 160
-const FRAME_M = 90
+export const FRAME_M = 90
+/**
+ * 상대 보트를 한 화면에 넣으려고 카메라를 옆으로 미는 비율 (0~1). 1이면 두 보트의 한가운데를 잡는다.
+ *
+ * 카메라에서 내 보트까지의 깊이가 D, 상대까지가 d일 때 두 보트를 화면 가운데에서 같은 각도로 벌려 놓는 이동량은 z·D/(D+d)다 —
+ * 나란히(d = D)면 z/2, 멀리 앞서면 거의 0. 예전엔 90m 안의 상대는 거리와 상관없이 z/2만큼 밀었는데, 굽은 강에서는 80m 앞의
+ * 보트가 옆으로 17m 떨어져 있어 카메라가 8m 넘게 미끄러졌고 **내 보트가 화면 밖으로 나갔다**. 멀리 있는 보트는 원근 때문에
+ * 밀지 않아도 화면 가운데 근처에 보인다.
+ * 나보다 카메라에 가까운 상대(뒤로 처지는 중)는 카메라까지 거리의 절반을 지날 때까지 예전 그대로 한가운데를 잡는다 — 추격 카메라에서
+ * 옆 레인 보트의 로어가 화면 끝에 걸리는 자리가 거기다. 그 뒤로는 카메라 평면에서 0이 되게 줄인다: 이미 화면을 벗어난 보트를 좇아
+ * 내 보트를 한쪽으로 밀어 둘 이유가 없다 (뒤 보기 창이 맡는다).
+ * @param playerDepth 카메라에서 내 보트까지 (m, 시선 방향)
+ * @param actorDepth  카메라에서 상대까지 (m, 시선 방향). 0 이하면 카메라 뒤
+ */
+export function frameShiftWeight(playerDepth: number, actorDepth: number): number {
+  if (!(playerDepth > 0) || !(actorDepth > 0)) return 0
+  if (actorDepth < playerDepth) return Math.min(1, (2 * actorDepth) / playerDepth)
+  return (2 * playerDepth) / (playerDepth + actorDepth)
+}
+
 /** 뒤 보기 창은 상대가 이만큼(m) 넘게 뒤에 있을 때 켜진다 — 바로 옆은 본 화면에 보인다 */
 const MIRROR_FROM_M = 3
 /** 이름표를 띄울 높이 (m) — 로어 머리(약 1.1m) 바로 위 */
@@ -41,7 +59,6 @@ const TAG_HEIGHT = 1.4
 export interface TagPoint { x: number; y: number }
 export interface ActorTags {
   pace: TagPoint | null
-  ghost: TagPoint | null
   rival: TagPoint | null
 }
 
@@ -133,6 +150,57 @@ export const CAMERAS: CamPreset[] = [
   { name: '사이드', pos: [-4.4, 4.8, 11.0], look: [0, 0.62, 0], fov: 50, fovPortrait: 70 },
 ]
 
+/**
+ * 상대 하나가 카메라를 옆으로 당기는 양 (m). 카메라는 0(내 보트)과 상대들이 당기는 범위의 가운데를 잡는다.
+ * @param along 내 보트 기준 앞(+)/뒤(−) m
+ * @param z     상대의 옆 위치 (내 보트 기준 m)
+ */
+export function framePull(cam: CamPreset, along: number, z: number): number {
+  // 프리셋이 보는 쪽(+X 또는 −X)으로 잰 깊이 — 정면 카메라는 뒤를 보므로 앞선 보트가 카메라에 더 가깝다
+  const dir = Math.sign(cam.look[0] - cam.pos[0]) || 1
+  const playerDepth = Math.abs(cam.pos[0])
+  return z * frameShiftWeight(playerDepth, playerDepth + dir * along)
+}
+
+/**
+ * 페이스 보트가 카메라를 당기는 양 (m). 카메라가 두 보트를 함께 잡는 범위(FRAME_M) 밖이면 0.
+ * 출발 전에는 나란히 선 자리로 잡아 둔다 — 카운트다운 중에 미리 저으면 내 보트만 앞으로 나가 페이스 보트가 뒤로 처지지만,
+ * 출발하는 순간 다시 나란히 선다. 그 사이 카메라가 가운데로 돌아갔다가 출발과 함께 옆으로 미끄러지면 안 된다.
+ * @param started 출발했는지 (달리는 중이거나 끝남)
+ * @param gap     내가 앞선 거리 (m, 뒤처졌으면 음수)
+ * @param z       페이스 보트의 옆 위치 (내 보트 기준 m)
+ */
+export function paceFramePull(cam: CamPreset, started: boolean, gap: number, z: number): number {
+  if (!started) return framePull(cam, 0, PACE_LANE_Z)
+  return Math.abs(gap) < FRAME_M ? framePull(cam, -gap, z) : 0
+}
+
+/**
+ * 카메라를 프리셋 자리에 둔다.
+ * @param frameZ 상대 보트를 함께 잡으려고 옆으로 옮긴 양 (m)
+ * @param speedK 0~1. 빨라질수록 카메라가 조금 물러난다
+ * @param shake  드라이브에 맞춰 밀렸다 당겨지는 양 (-0.25~1)
+ */
+export function placeCamera(
+  camera: THREE.PerspectiveCamera, cam: CamPreset, frameZ: number, turn: TurnEffects, speedK: number, shake: number,
+) {
+  // 보트가 어느 쪽에 있든 멀어지는 방향으로 물러난다
+  const away = Math.sign(cam.pos[0] || 1)
+  camera.position.set(
+    cam.pos[0] + speedK * 0.5 * away + shake * 0.10 * -away,
+    cam.pos[1] + shake * 0.04,
+    cam.pos[2] + frameZ + speedK * 0.25 * Math.sign(cam.pos[2] || 1)
+      + turn.cameraLateral,
+  )
+  camera.lookAt(
+    cam.look[0], cam.look[1] + shake * 0.025,
+    cam.look[2] + frameZ + turn.cameraLookZ,
+  )
+  // lookAt 이후 카메라 로컬 전방축을 기준으로 뱅킹해야 곡선에서 화면이 기운다.
+  camera.rotateZ(turn.cameraBank)
+  camera.updateMatrixWorld()
+}
+
 export class View {
   readonly renderer: THREE.WebGLRenderer
   private camera: THREE.PerspectiveCamera
@@ -140,10 +208,6 @@ export class View {
   private player: Rig
   /** 클래식 모드의 페이스 보트. 상어·추월 모드에서는 상어·라이벌이 그 자리를 맡아 만들지 않는다 */
   private pace: Rig | null = null
-  /** 지난 최고 기록이 있을 때만 만든다 */
-  private ghost: Rig | null = null
-  private ghostStroke = new StrokeEngine(3)
-  private ghostSpeed = 0
   private total: number
   private paceStroke = new StrokeEngine(2)
   /** 상어 추격 모드 */
@@ -192,7 +256,7 @@ export class View {
   private composer: EffectComposer | null = null
   private composerTarget: THREE.WebGLRenderTarget | null = null
 
-  /** @param body 플레이어(와 지난 기록의 고스트) 아바타 체형 */
+  /** @param body 플레이어 아바타 체형 */
   /** @param playerColors 내 보트·노 색 — 코인으로 해금한 색(wallet.ts)을 main이 넘긴다 */
   constructor(canvas: HTMLCanvasElement, session: Session, body: RigBody = 'male', playerColors: RigColors = COLORS_PLAYER) {
     this.renderer = new THREE.WebGLRenderer({
@@ -257,15 +321,8 @@ export class View {
       }
     }
 
-    if (session.ghost) {
-      // 고스트는 지난 나 — 같은 체형이다
-      this.ghost = new Rig(COLORS_GHOST, 0.72, 3.9, body)
-      this.world.scene.add(this.ghost.group)
-      this.ghostStroke.onSample(25, undefined, 0)
-      this.ghostStroke.spm = 25
-      // 세 보트가 같은 위상으로 젓으면 한 덩어리로 보인다 — 위상을 흩뜨린다
-      this.ghostStroke.phase = 0.8
-    }
+    // 내 보트 옆을 달리는 "그림자"는 하나뿐이다 (클래식은 페이스 보트). 지난 최고 기록·친구 기록은 보트로 그리지 않고
+    // HUD의 숫자(내 최고 대비)로만 견준다 — 보트가 둘이면 어느 쪽을 따라가야 하는지 헷갈린다.
 
     if (session.mode !== 'shark') {
       // 뒤 보기 — 상어 시점과 같은 가벼운 레이어(하늘·물·강둑·나무·언덕·구름·보트)만 그린다
@@ -280,10 +337,8 @@ export class View {
     // 보트들은 수면에 비친다 — 강 장면이 진짜로 보이는 가장 큰 단서
     markReflective(this.player.group)
     if (this.pace) markReflective(this.pace.group)
-    if (this.ghost) markReflective(this.ghost.group)
     if (this.shark) markReflective(this.shark.group)
     for (const rival of this.rivals) markReflective(rival.group)
-    if (this.ghost && (this.sharkCamera || this.mirrorCamera)) enableLayer(this.ghost.group, SHARK_VIEW_LAYER)
     applyAnisotropy(this.renderer)
     this.applyQuality(this.quality)
   }
@@ -481,12 +536,16 @@ export class View {
     const turn = turnEffects(this.turnStrength)
     this.player.setCourseAttitude(turn.playerYaw, turn.playerLean)
 
-    // 출발 전(대기)과 종료 후에는 페이스 보트·고스트가 노를 놓고 기다린다.
+    // 출발 전(대기)과 종료 후에는 페이스 보트가 노를 놓고 기다린다.
     // 사용자가 첫 스트로크를 넣어야 함께 출발한다.
     const running = session.phase === 'running'
 
-    // 화면에 들어오는 상대들의 z — 카메라가 모두를 프레임에 넣도록 가운데를 잡는다
-    const zs = [0]
+    // 화면에 들어오는 상대들이 카메라를 옆으로 당기는 양 (m) — 0은 내 보트. 카메라는 이 범위의 가운데를 잡는다.
+    // 당기는 양은 상대의 옆 위치 × 거리에 따른 비율(frameShiftWeight)이다: 나란하면 그대로, 멀리 앞서거나 카메라 뒤면 거의 0
+    const cam = CAMERAS[this.camIndex]!
+    const pulls = [0]
+    /** @param along 내 보트 기준 앞(+)/뒤(−) m */
+    const pull = (along: number, z: number) => { pulls.push(framePull(cam, along, z)) }
 
     // ── 페이스 보트 (클래식) ─────────────────────────────────
     if (this.pace) {
@@ -500,7 +559,7 @@ export class View {
       this.pace.group.position.z = pacePoint.z
       this.pace.group.rotation.y = -pacePoint.yaw
       this.pace.group.visible = m.gap > -ACTOR_AHEAD_M && m.gap < ACTOR_BEHIND_M
-      if (Math.abs(m.gap) < FRAME_M) zs.push(this.pace.group.position.z)
+      pulls.push(paceFramePull(cam, running || session.phase === 'finished', m.gap, this.pace.group.position.z))
     }
 
     // ── 상어 (상어 추격) ─────────────────────────────────────
@@ -516,7 +575,7 @@ export class View {
       this.shark.group.position.z = point.z
       this.shark.group.rotation.y = -point.yaw
       this.shark.group.visible = sv.gap < ACTOR_BEHIND_M
-      if (sv.gap < FRAME_M) zs.push(this.shark.group.position.z)
+      if (sv.gap < FRAME_M) pull(along, this.shark.group.position.z)
       this.placeSharkCamera()
     }
 
@@ -548,46 +607,12 @@ export class View {
         rig.group.position.z = point.z
         rig.group.rotation.y = -point.yaw
         rig.group.visible = gap > -ACTOR_AHEAD_M && gap < ACTOR_BEHIND_M
-        if (Math.abs(gap) < FRAME_M) zs.push(rig.group.position.z)
+        if (Math.abs(gap) < FRAME_M) pull(-gap, rig.group.position.z)
       }
       place(this.rivalSlot, rv.gap, running ? rv.speed : 0)
       const other = 1 - this.rivalSlot
       if (rv.previous) place(other, rv.previous.gap, rv.previous.speed)
       else this.rivals[other]!.group.visible = false
-    }
-
-    let ghostVisible = false
-    let ghostZ = 0
-
-    // ── 고스트: 지난 내 최고 기록 ────────────────────────────
-    if (this.ghost && m.ghostGap !== null) {
-      const ghostSplit = session.ghost!.splitAt(m.elapsed)
-      if (running) {
-        this.ghostStroke.onSample(
-          paceStrokeRate(isFinite(ghostSplit) && ghostSplit > 0 ? session.baseSplit / ghostSplit : 1),
-          undefined, timeSec * 1000,
-        )
-      } else {
-        this.ghostStroke.coast()
-      }
-      this.ghostStroke.update(dt)
-      // 기록에서 읽은 스플릿은 초 단위로 계단처럼 바뀐다 — 물결·항적이 튀지 않게 평활한다
-      const ghostTarget = running && isFinite(ghostSplit) ? splitToSpeed(ghostSplit) : 0
-      this.ghostSpeed += (ghostTarget - this.ghostSpeed) * (1 - Math.exp(-dt / 0.9))
-      this.ghost.apply(this.ghostStroke.pose(), dt, this.ghostSpeed)
-      const gp = localPathPoint(
-        this.path,
-        m.distance,
-        -m.ghostGap,
-        GHOST_LANE_OFFSET,
-        PLAYER_LANE_OFFSET,
-      )
-      this.ghost.group.position.x = gp.x
-      this.ghost.group.position.z = gp.z
-      this.ghost.group.rotation.y = -gp.yaw
-      this.ghost.group.visible = m.ghostGap > -ACTOR_AHEAD_M && m.ghostGap < ACTOR_BEHIND_M
-      ghostVisible = Math.abs(m.ghostGap) < FRAME_M
-      ghostZ = this.ghost.group.position.z
     }
 
     // ── 뒤 보기: 가장 가까운 상대가 뒤에 있을 때만 ──────────
@@ -598,7 +623,6 @@ export class View {
     if (running) {
       if (this.pace) consider(m.gap, this.pace.group.position.z)
       if (m.rival?.previous && this.rivals.length) consider(m.rival.previous.gap, this.rivals[1 - this.rivalSlot]!.group.position.z)
-      if (this.ghost && m.ghostGap !== null) consider(m.ghostGap, this.ghost.group.position.z)
     }
     this.setMirror(behind)
 
@@ -610,28 +634,11 @@ export class View {
     const surge = pose.inWater ? Math.sin(pose.driveProgress * Math.PI) : -0.25
     this.camShake += (surge - this.camShake) * (1 - Math.exp(-dt / 0.12))
     const speedK = Math.min(1, session.boat.speed / 5)
-    // 페이스 보트만 따라가면 반대편 고스트가 화면 밖으로 밀린다.
-    // 보이는 보트들의 z 범위 중앙을 잡아야 셋 다 프레임에 들어온다.
-    if (ghostVisible) zs.push(ghostZ)
-    const targetFrameZ = (Math.min(...zs) + Math.max(...zs)) / 2
+    // 보이는 보트들이 당기는 범위의 가운데를 잡아야 모두 프레임에 들어온다.
+    const targetFrameZ = (Math.min(...pulls) + Math.max(...pulls)) / 2
     this.frameZ += (targetFrameZ - this.frameZ) * (1 - Math.exp(-dt / 0.35))
 
-    const cam = CAMERAS[this.camIndex]!
-    // 빨라질수록 카메라가 조금 물러난다 — 보트가 어느 쪽에 있든 멀어지는 방향으로
-    const away = Math.sign(cam.pos[0] || 1)
-    this.camera.position.set(
-      cam.pos[0] + speedK * 0.5 * away + this.camShake * 0.10 * -away,
-      cam.pos[1] + this.camShake * 0.04,
-      cam.pos[2] + this.frameZ + speedK * 0.25 * Math.sign(cam.pos[2] || 1)
-        + turn.cameraLateral,
-    )
-    this.camera.lookAt(
-      cam.look[0], cam.look[1] + this.camShake * 0.025,
-      cam.look[2] + this.frameZ + turn.cameraLookZ,
-    )
-    // lookAt 이후 카메라 로컬 전방축을 기준으로 뱅킹해야 곡선에서 화면이 기운다.
-    this.camera.rotateZ(turn.cameraBank)
-    this.camera.updateMatrixWorld()
+    placeCamera(this.camera, cam, this.frameZ, turn, speedK, this.camShake)
 
     // ── 렌더 ────────────────────────────────────────────────
     this.renderer.info.reset()
@@ -657,14 +664,13 @@ export class View {
   get cameraName(): string { return CAMERAS[this.camIndex]!.name }
 
   /**
-   * 상대 보트 머리 위 이름표 자리. 화면에 보트가 둘(페이스 보트 + 내 최고 기록)일 때 어느 쪽이 무엇인지 화면에서 바로 읽힌다.
+   * 상대 보트 머리 위 이름표 자리 — 옆 보트가 무엇인지(목표 페이스·라이벌 이름) 화면에서 바로 읽힌다.
    * 본 화면에 안 보이는 보트(숨김·카메라 뒤·화면 밖·상어 시점이 덮는 왼쪽 절반)는 null.
    * render() 뒤에 부른다 — 그때의 카메라 행렬을 쓴다.
    */
   actorTags(): ActorTags {
     return {
       pace: this.pace ? this.tagPoint(this.pace.group) : null,
-      ghost: this.ghost ? this.tagPoint(this.ghost.group) : null,
       rival: this.rivals.length ? this.tagPoint(this.rivals[this.rivalSlot]!.group) : null,
     }
   }

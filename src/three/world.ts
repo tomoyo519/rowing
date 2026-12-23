@@ -2221,7 +2221,7 @@ export class World {
           shape.lineTo(SPAN / 2, DECK_Y)
           shape.lineTo(-SPAN / 2, DECK_Y)
           shape.closePath()
-          // 중앙 아치는 가장 바깥 고스트 레인의 노 끝까지 통과하도록 넓고 완만하게 만든다.
+          // 중앙 아치는 뱃길 양쪽 레인의 노 끝까지 넉넉히 통과하도록 넓고 완만하게 만든다.
           for (const [cz, halfWidth, height] of [
             [-19, 5.1, 5.1], [0, 12.75, 8.5], [19, 5.1, 5.1],
           ] as const) {

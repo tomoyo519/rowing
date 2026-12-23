@@ -340,11 +340,6 @@ export const COLORS_PLAYER: RigColors = {
   hull: '#112b40', trim: '#dce5e8', jersey: '#edf1f2', shorts: '#17283a', skin: '#e9b58e',
   hair: '#2b1d14', cap: '#17324a', oar: '#172737', blade: '#e8edef',
 }
-/** 고스트(지난 내 최고 기록) — 금빛으로 구분한다. 페이스 보트의 회색과 안 헷갈린다. */
-export const COLORS_GHOST: RigColors = {
-  hull: '#8a672d', trim: '#f5e3b8', jersey: '#e0a33a', shorts: '#5a4526', skin: '#dcc39c',
-  hair: '#b08a45', oar: '#e8d5a8', blade: '#e0a33a',
-}
 
 export const COLORS_PACE: RigColors = {
   hull: '#35414d', trim: '#aeb8c1', jersey: '#828d9a', shorts: '#414b56', skin: '#a09aa0',
@@ -353,7 +348,7 @@ export const COLORS_PACE: RigColors = {
 
 /**
  * 추월 레이스의 라이벌 — 두 벌을 번갈아 쓴다 (추월당한 배가 뒤로 멀어지는 동안 다음 라이벌이 앞에 선다).
- * 진홍과 보라: 플레이어의 흰색·페이스 보트의 회색·고스트의 금색과 겹치지 않는다.
+ * 진홍과 보라: 플레이어의 흰색·페이스 보트의 회색과 겹치지 않는다.
  */
 export const COLORS_RIVALS: RigColors[] = [
   {

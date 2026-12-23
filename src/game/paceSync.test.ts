@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { Session, AUTO_PACE_AT_SEC, BASE_SPLIT_MIN } from './state'
+import { Session, AUTO_PACE_AT_SEC, BASE_SPLIT_MIN, PACE_FOLLOW_GAP_M } from './state'
 import { COURSES } from './courses'
 import { meanIntensityBetween } from './profile'
 import type { RowerSample } from '../types'
@@ -37,7 +37,7 @@ describe('페이스 보트를 내 페이스에 맞추기 (syncPace)', () => {
     row(s, clock, 240, speed)
     expect(s.metrics().gap).toBeGreaterThan(200)   // 4분 만에 200m 넘게 앞섰다: 페이스 보트는 화면 밖
     const r = s.syncPace()!
-    expect(r.auto).toBe(false)
+    expect(r.kind).toBe('manual')
     expect(r.split).toBeGreaterThan(99)
     expect(r.split).toBeLessThan(101)
     // 기준은 강도 1.0 기준이라 돌아본 구간의 강도를 곱한 값이다
@@ -108,7 +108,7 @@ describe('자동 맞춤 (맞춤 티어, 지난 기록 없음)', () => {
     expect(s.baseSplit).toBe(135)
     row(s, clock, 3, 500 / 100)
     const r = s.takePaceSync()!
-    expect(r.auto).toBe(true)
+    expect(r.kind).toBe('calibrate')
     expect(r.split).toBeGreaterThan(98)
     expect(r.split).toBeLessThan(103)
     expect(s.baseSplit).toBe(r.base)
@@ -130,8 +130,8 @@ describe('자동 맞춤 (맞춤 티어, 지난 기록 없음)', () => {
     expect(s.autoPaceAt).not.toBeNull()
     row(s, clock, 70, 500 / 105)
     const r = s.takePaceSync()!
-    expect(r.auto).toBe(true)
-    expect(Math.abs(r.split - 105)).toBeLessThan(6)
+    expect(r.kind).toBe('calibrate')
+    expect(Math.abs(r.split! - 105)).toBeLessThan(6)
   })
 
   it('5분이 지나도록 못 재면 그만둔다 — 고른 티어 그대로 간다', () => {
@@ -149,5 +149,126 @@ describe('자동 맞춤 (맞춤 티어, 지난 기록 없음)', () => {
     row(s, clock, 200, 500 / 100)
     expect(s.takePaceSync()).toBeNull()
     expect(s.baseSplit).toBe(135)
+  })
+})
+
+describe('따라오기 (맞춤 티어) — 페이스 보트가 화면에서 벗어나면 스스로 돌아온다', () => {
+  const steady30 = COURSES.find(c => c.id === 'henley-steady-30')!
+
+  /** 1초씩 저으며 그동안 일어난 맞춤을 모은다 */
+  function rowCollect(s: Session, clock: Clock, seconds: number, speed: number) {
+    const syncs: { at: number; gapBefore: number; r: NonNullable<ReturnType<Session['takePaceSync']>> }[] = []
+    let worst = 0
+    for (let i = 0; i < seconds; i++) {
+      row(s, clock, 1, speed)
+      const r = s.takePaceSync()
+      if (r) syncs.push({ at: s.elapsed, gapBefore: r.gap, r })
+      worst = Math.max(worst, Math.abs(s.metrics().gap))
+    }
+    return { syncs, worst }
+  }
+
+  it(`목표보다 빠르게 저으면 ${PACE_FOLLOW_GAP_M}m 앞섰을 때 내 페이스로 다시 맞춰 옆에 온다 — 30분 내내 그보다 멀어지지 않는다`, () => {
+    const { s, clock } = started(steady30, 135)
+    s.followPace = true
+    const { syncs, worst } = rowCollect(s, clock, 1700, 500 / 98.6)   // 실기기(EXCIDER)의 30분 평균
+    expect(syncs.length).toBeGreaterThanOrEqual(1)
+    const first = syncs[0]!
+    expect(first.r.kind).toBe('follow')
+    expect(first.gapBefore).toBeGreaterThanOrEqual(PACE_FOLLOW_GAP_M)
+    expect(first.gapBefore).toBeLessThan(PACE_FOLLOW_GAP_M + 5)
+    expect(Math.abs(first.r.split! - 98.6)).toBeLessThan(2)
+    // 한 번 맞춘 뒤엔 같은 페이스라 다시 벌어지지 않는다
+    expect(syncs).toHaveLength(1)
+    expect(worst).toBeLessThan(PACE_FOLLOW_GAP_M + 5)
+    expect(Math.abs(s.metrics().gap)).toBeLessThan(20)
+  })
+
+  it('목표보다 느리게 저어도 마찬가지 — 페이스 보트가 내 페이스로 내려와 옆에 선다', () => {
+    const { s, clock } = started(steady30, 105)
+    s.followPace = true
+    const { syncs, worst } = rowCollect(s, clock, 900, 500 / 140)
+    expect(syncs[0]!.r.kind).toBe('follow')
+    expect(syncs[0]!.gapBefore).toBeLessThanOrEqual(-PACE_FOLLOW_GAP_M)
+    expect(Math.abs(s.baseSplit - 140)).toBeLessThanOrEqual(2)
+    expect(syncs).toHaveLength(1)
+    expect(worst).toBeLessThan(PACE_FOLLOW_GAP_M + 5)
+  })
+
+  it('세션 전체의 차이(gapTotal)는 맞출 때마다 쌓인다 — 화면의 차이는 0으로 돌아가도 요약은 따돌린 만큼을 안다', () => {
+    const { s, clock } = started(steady30, 135)
+    s.followPace = true
+    const { syncs } = rowCollect(s, clock, 600, 500 / 100)
+    expect(syncs).toHaveLength(1)
+    const m = s.metrics()
+    expect(m.gapTotal).toBeCloseTo(syncs[0]!.gapBefore + m.gap, 6)
+    expect(m.gapTotal).toBeGreaterThan(PACE_FOLLOW_GAP_M - 20)
+  })
+
+  it('켜지 않으면 일어나지 않는다 — 고정 티어의 목표는 그대로다', () => {
+    const { s, clock } = started(steady30, 135)
+    const { syncs } = rowCollect(s, clock, 600, 500 / 100)
+    expect(syncs).toHaveLength(0)
+    expect(s.baseSplit).toBe(135)
+    expect(s.metrics().gap).toBeGreaterThan(400)
+    expect(s.metrics().gapTotal).toBeCloseTo(s.metrics().gap, 6)
+  })
+
+  it('첫 자동 맞춤이 걸려 있으면 그게 끝난 뒤부터 본다 — 출발 직후에 두 번 알리지 않는다', () => {
+    const { s, clock } = started(steady30, 135)
+    s.followPace = true
+    s.autoPaceAt = AUTO_PACE_AT_SEC
+    const { syncs } = rowCollect(s, clock, 300, 500 / 98.6)
+    expect(syncs).toHaveLength(1)
+    expect(syncs[0]!.r.kind).toBe('calibrate')
+    expect(syncs[0]!.at).toBeGreaterThanOrEqual(AUTO_PACE_AT_SEC)
+    expect(syncs[0]!.at).toBeLessThan(AUTO_PACE_AT_SEC + 2)
+    // 출발 직후 맞지 않는 기준으로 쌓인 차이는 합계에 넣지 않는다
+    expect(Math.abs(s.metrics().gapTotal)).toBeLessThan(20)
+  })
+
+  it('쉬는 동안 멀어진 페이스 보트는, 다시 젓기 시작하면 목표는 그대로 두고 옆으로 돌아온다', () => {
+    const { s, clock } = started(steady30, 100)
+    s.followPace = true
+    rowCollect(s, clock, 200, 500 / 100)
+    const rest = rowCollect(s, clock, 45, 0.3)   // 물 마시는 중 — 페이스 보트는 200m 넘게 앞서간다
+    expect(rest.syncs).toHaveLength(0)
+    expect(s.metrics().gap).toBeLessThan(-150)
+    expect(s.baseSplit).toBe(100)
+    const back = rowCollect(s, clock, 25, 500 / 100)
+    expect(back.syncs).toHaveLength(1)
+    expect(back.syncs[0]!.r.kind).toBe('follow')
+    expect(back.syncs[0]!.r.split).toBeNull()
+    expect(s.baseSplit).toBe(100)
+    expect(Math.abs(s.metrics().gap)).toBeLessThan(15)
+    // 쉰 만큼은 합계에 남는다
+    expect(s.metrics().gapTotal).toBeLessThan(-150)
+  })
+
+  it('끝나기 30초 전부터는 다시 맞추지 않는다', () => {
+    const { s, clock } = started(easy20, 135)
+    s.followPace = true
+    // 끝 무렵에야 벌어지도록: 목표대로 젓다가 마지막 25초만 전력
+    rowCollect(s, clock, 1172, (500 / 135) * 1.0)
+    const before = s.baseSplit
+    const { syncs } = rowCollect(s, clock, 25, 500 / 70)
+    expect(syncs).toHaveLength(0)
+    expect(s.baseSplit).toBe(before)
+  })
+
+  it('사람이 단추로 부른 것도 합계에 남는다', () => {
+    const { s, clock } = started(steady30, 135)
+    row(s, clock, 120, 500 / 100)
+    const gap = s.metrics().gap
+    expect(gap).toBeGreaterThan(100)
+    const r = s.syncPace()!
+    expect(r.kind).toBe('manual')
+    expect(r.gap).toBeCloseTo(gap, 6)
+    expect(s.metrics().gap).toBeCloseTo(0, 6)
+    expect(s.metrics().gapTotal).toBeCloseTo(gap, 6)
+    row(s, clock, 30, 0.2)
+    s.recenterPace()
+    expect(s.metrics().gap).toBeCloseTo(0, 6)
+    expect(s.metrics().gapTotal).toBeLessThan(gap - 50)
   })
 })

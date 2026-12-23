@@ -74,14 +74,13 @@ export class RaceHud {
   private stepTotal = 0
   private lastMiniMapAt = -1
   private lastPhase = 0
-  private hasGhost = false
   /** 점수 칩이 바뀔 때 한 번 튀게 하기 위한 직전 값 */
   private lastScore = -1
   /** 코스 띠에 그릴 파워 구간 (arcade.ts가 준다) */
   private stripMarkers: readonly StripMarker[] = []
   /** 미니맵에 그릴 재미 요소 표식 — 파워 구간 출입구(앞으로 m)와 백조 떼 선 */
   private markers: ArcadeMarkers = { zoneAlong: null, zoneActive: false, swanAlong: null }
-  /** 고스트 칩·범례의 이름. 친구 고스트면 바뀐다 */
+  /** '내 최고' 칩의 이름. 친구 기록과 견줄 때는 바뀐다 */
   private ghostLabel = '내 최고'
   /** 이름표 폭의 절반 (px) — 화면 가장자리에서 잘리지 않게 미는 데 쓴다 */
   private tagHalfWidth = new Map<string, number>()
@@ -113,7 +112,6 @@ export class RaceHud {
     this.course = course
     this.path = path
     this.total = total
-    this.hasGhost = hasGhost
     this.text.clear()
     this.cls.clear()
     this.dispSplit = Infinity
@@ -151,14 +149,13 @@ export class RaceHud {
   private renderLegend() {
     const mode = this.mode
     const actor = mode === 'shark' ? '◆ 상어' : mode === 'chase' ? '● 라이벌' : '● 페이스 보트'
-    $('mini-legend').textContent = mode !== 'classic' || this.hasGhost
-      ? `▲ 나 · ${actor}${this.hasGhost ? ` · ○ ${this.ghostLabel}` : ''}`
-      : ''
+    // 미니맵에는 나와 상대 하나만 있다 — 클래식(페이스 보트)은 설명이 필요 없다
+    $('mini-legend').textContent = mode !== 'classic' ? `▲ 나 · ${actor}` : ''
     const small = $('ghost-gap').querySelector('small')
     if (small) small.textContent = this.ghostLabel
   }
 
-  /** 친구 고스트처럼 '내 최고'가 아닌 고스트일 때 칩·범례의 이름을 바꾼다 */
+  /** 친구 기록처럼 '내 최고'가 아닌 기록과 견줄 때 칩의 이름을 바꾼다 */
   setGhostLabel(label: string) {
     this.ghostLabel = label
     this.renderLegend()
@@ -184,13 +181,11 @@ export class RaceHud {
   }
 
   /**
-   * 보트 머리 위 이름표 — '목표 페이스'(페이스 보트)·'내 최고'(고스트)·라이벌 이름.
-   * 화면에 보트가 둘일 때 어느 쪽이 따라가야 할 목표인지 바로 읽힌다. 자리는 view.actorTags()가 준다.
+   * 보트 머리 위 이름표 — '목표 페이스'(페이스 보트)·라이벌 이름. 자리는 view.actorTags()가 준다.
    * transform만 바꾸므로 레이아웃을 다시 잡지 않는다.
    */
-  setBoatTags(tags: { pace: BoatTag | null; ghost: BoatTag | null; rival: BoatTag | null }, rivalName: string | null) {
+  setBoatTags(tags: { pace: BoatTag | null; rival: BoatTag | null }, rivalName: string | null) {
     this.placeTag('tag-pace', tags.pace, '목표 페이스')
-    this.placeTag('tag-ghost', tags.ghost, this.ghostLabel)
     this.placeTag('tag-rival', tags.rival, rivalName ?? '라이벌')
   }
 
@@ -215,7 +210,7 @@ export class RaceHud {
 
   /** 레이스 화면을 떠날 때 이름표를 치운다 */
   hideBoatTags() {
-    this.setBoatTags({ pace: null, ghost: null, rival: null }, null)
+    this.setBoatTags({ pace: null, rival: null }, null)
   }
 
   /** 레이스 중 목표 페이스가 바뀌면 페이스 보트의 예상 완주 거리, 곧 결승선이 옮겨진다 */
@@ -387,8 +382,9 @@ export class RaceHud {
       this.setClass('gap-chip', `gap-chip glass ${gap >= 0 ? 'ahead' : 'behind'}`)
     }
     // 페이스 보트가 멀어지면(클래식에서만 — 페이스 보트가 있는 모드) '내 페이스로 맞추기'를 띄운다.
-    // 멀리 있는 기준은 기준 구실을 못 한다: 뒤로 160m를 넘으면 화면에서도 사라진다
-    const offerSync = running && !m.shark && !m.rival && !m.stalled
+    // 멀리 있는 기준은 기준 구실을 못 한다: 뒤로 160m를 넘으면 화면에서도 사라진다.
+    // 맞춤 티어(따라오기)에서는 페이스 보트가 스스로 돌아오므로 단추가 필요 없다
+    const offerSync = running && !m.shark && !m.rival && !m.stalled && !m.paceFollows
       && m.elapsed >= PACE_SYNC_OFFER_AFTER_SEC && m.remaining > 0 && Math.abs(m.gap) >= PACE_SYNC_OFFER_GAP_M
     if (offerSync !== this.syncOffered) {
       this.syncOffered = offerSync
@@ -627,13 +623,6 @@ export class RaceHud {
       const paceX = center + pace.z * scaleSide
       const paceY = baseY - pace.x * scaleForward
       if (paceY > -8 && paceY < size + 8) ringed(paceX, paceY, 4, '#ffffff')
-    }
-    // 지난 최고 기록 — 빈 고리
-    if (this.hasGhost && m.ghostGap !== null) {
-      const ghost = localPathPoint(path, distance, -m.ghostGap, PLAYER_LANE_OFFSET, PLAYER_LANE_OFFSET)
-      const gx = center + ghost.z * scaleSide
-      const gy = baseY - ghost.x * scaleForward
-      if (gy > -8 && gy < size + 8) ringed(gx, gy, 4, null)
     }
     // 나 — 삼각형
     ctx.beginPath()

@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { COURSES } from '../game/courses'
-import { GHOST_LANE_OFFSET } from '../game/coursePath'
+import { PACE_LANE_OFFSET, PLAYER_LANE_OFFSET } from '../game/coursePath'
 import { DIMS } from './rig'
 import { createSceneryLayout, shoreHeightAt, SHORELINE_INSET, World, wrappedLoopX } from './world'
+
+/** 보트가 서는 레인 중 강 중심에서 가장 먼 것 (m) — 내 보트와 페이스 보트(라이벌도 그 레인) */
+const OUTER_LANE = Math.max(PLAYER_LANE_OFFSET, -PACE_LANE_OFFSET)
 
 describe('강변 배경 배치', () => {
   it('같은 코스는 같은 배치, 다른 코스는 다른 배치를 만든다', () => {
@@ -248,11 +251,11 @@ describe('강변 배경 배치', () => {
   it('목조 다리와 현수교도 가장 바깥 레인의 노 끝까지 통과시킨다', () => {
     const world = new World(COURSES[0]!)
     world.scene.updateMatrixWorld(true)
-    const outerGhostOar = GHOST_LANE_OFFSET + 0.85 + DIMS.outboard
+    const outerOar = OUTER_LANE + 0.85 + DIMS.outboard
     for (const kind of ['footbridge', 'suspension']) {
       const bridge = world.scene.getObjectByName(`landmark:${kind}`)!
       expect(bridge).toBeDefined()
-      for (const lateral of [outerGhostOar, -outerGhostOar, 0]) {
+      for (const lateral of [outerOar, -outerOar, 0]) {
         const ray = new THREE.Raycaster(
           new THREE.Vector3(-8, 2.4, lateral), new THREE.Vector3(1, 0, 0), 0, 16,
         )
@@ -277,7 +280,7 @@ describe('강변 배경 배치', () => {
     world.dispose()
   })
 
-  it('성의 둔덕은 물을 침범하지 않고 다리는 고스트의 노 끝까지 통과시킨다', () => {
+  it('성의 둔덕은 물을 침범하지 않고 다리는 가장 바깥 레인의 노 끝까지 통과시킨다', () => {
     const world = new World(COURSES[0]!)
     const castle = world.scene.getObjectByName('landmark:castle')!
     const bridge = world.scene.getObjectByName('landmark:bridge')!
@@ -286,9 +289,9 @@ describe('강변 배경 배치', () => {
     const castleBounds = new THREE.Box3().setFromObject(castle)
     expect(castleBounds.min.z).toBeGreaterThanOrEqual(15)
 
-    const outerGhostOar = GHOST_LANE_OFFSET + 0.85 + DIMS.outboard
+    const outerOar = OUTER_LANE + 0.85 + DIMS.outboard
     const ray = new THREE.Raycaster(
-      new THREE.Vector3(-8, 2, outerGhostOar),
+      new THREE.Vector3(-8, 2, outerOar),
       new THREE.Vector3(1, 0, 0),
       0,
       16,

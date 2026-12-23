@@ -44,7 +44,7 @@ import { dayMarks, dayTitle, loadJournal } from './game/journal'
 import { loadPrepLog } from './game/prep'
 import { kstDateKey } from './game/daily'
 import { buildBoost, type BoostModel } from './game/progress'
-import { personalBaseSplit } from './game/personalPace'
+import { personalPace } from './game/personalPace'
 import { animateBoost, countUp, renderBoost } from './ui/summaryBoost'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -65,19 +65,28 @@ let selectedCourse: Course = COURSES[0]!
 /**
  * 맞춤 티어 — 페이스 보트의 기준을 고정 숫자가 아니라 내 페이스에서 잡는다 (game/personalPace.ts).
  * 지난 기록이 있으면 최근 세 번의 평균, 없으면 스테디로 출발해 1분 30초에 그동안의 내 페이스로 맞춘다 (Session.autoPaceAt).
+ * 달리는 동안에도 페이스 보트가 화면에서 벗어날 만큼 벌어지면 다시 맞춰 옆으로 데려온다 (Session.followPace) —
+ * 젓는 손으로는 단추를 누를 수 없으니, 맞춤에서는 페이스 보트가 스스로 따라온다.
  */
 const AUTO_TIER_ID = 'auto'
 /** 맞춤인데 참고할 기록이 없을 때 출발하는 스플릿 — 스테디 티어와 같다 */
 const AUTO_TIER_FALLBACK = PACE_TIERS[1]!
 const TIER_KEY = 'makeRowing.tier.v1'
+const AUTO_TIER_FOLLOWS = '멀어지면 페이스 보트가 다시 옆으로 따라옵니다'
 function autoTier(): PaceTier {
-  const personal = personalBaseSplit(loadHistory())
-  return personal !== null
-    ? { id: AUTO_TIER_ID, label: '맞춤', split: personal, hint: `${formatSplitShort(personal)} · 최근 기록의 내 페이스에 페이스 보트를 맞춥니다` }
-    : { id: AUTO_TIER_ID, label: '맞춤', split: AUTO_TIER_FALLBACK.split, hint: '첫 로잉 — 출발 1분 30초에 그동안의 내 페이스를 재서 페이스 보트를 옆에 둡니다' }
+  const personal = personalPace(loadHistory())
+  if (!personal) {
+    return { id: AUTO_TIER_ID, label: '맞춤', split: AUTO_TIER_FALLBACK.split, hint: `첫 로잉 — 출발 1분 30초에 그동안의 내 페이스를 재서 페이스 보트를 옆에 둡니다. ${AUTO_TIER_FOLLOWS}` }
+  }
+  return {
+    id: AUTO_TIER_ID, label: '맞춤', split: personal.split,
+    hint: personal.measured
+      ? `${formatSplitShort(personal.split)} · 최근 기록의 내 페이스로 출발합니다. ${AUTO_TIER_FOLLOWS}`
+      : `${formatSplitShort(personal.split)} · 최근 기록의 내 페이스로 출발해 1분 30초에 오늘 페이스로 다시 맞춥니다. ${AUTO_TIER_FOLLOWS}`,
+  }
 }
 /** 맞춤 티어가 내 기록에서 나온 값인지 (아니면 달리면서 잰다) */
-function autoTierHasHistory(): boolean { return personalBaseSplit(loadHistory()) !== null }
+function autoTierHasHistory(): boolean { return personalPace(loadHistory()) !== null }
 function loadTier(): PaceTier {
   let id: string | null = null
   try { id = localStorage.getItem(TIER_KEY) } catch { /* 저장소 미지원 */ }
@@ -237,7 +246,7 @@ function sessionTraceText(s: Session | null = session): string {
   // d는 기기 거리, sd는 화면 속도 적분 거리 — 둘이 벌어지면 콘솔의 페이스와 거리가 서로 다른 모델이라는 뜻이다
   const head = [
     `session course=${s.course.id} mode=${s.mode} base=${s.baseSplit}s phase=${s.phase} elapsed=${m.elapsed.toFixed(1)} remaining=${m.remaining.toFixed(0)} duration=${s.durationSec} ext=${s.extensions} sim=${source instanceof MockSource}`,
-    `session dist=${m.distance.toFixed(1)} speedDist=${s.speedDistance.toFixed(1)} paceBoat=${s.paceDistance.toFixed(1)} gap=${m.gap.toFixed(1)} ghost=${ghost} ghostGap=${m.ghostGap === null ? '-' : m.ghostGap.toFixed(1)}`
+    `session dist=${m.distance.toFixed(1)} speedDist=${s.speedDistance.toFixed(1)} paceBoat=${s.paceDistance.toFixed(1)} gap=${m.gap.toFixed(1)} gapTotal=${m.gapTotal.toFixed(1)} follow=${s.followPace ? 'on' : 'off'} ghost=${ghost} ghostGap=${m.ghostGap === null ? '-' : m.ghostGap.toFixed(1)}`
       + ` split=${num(m.split)} target=${num(m.targetSplit)} avg=${num(m.avgSplit)} spm=${m.spm.toFixed(1)} hr=${m.heartRate ?? '-'}`,
     `session speedSource=${m.speedSource} paceDistrusted=${m.paceDistrusted} stalled=${m.stallReason ?? 'no'} strokes=${m.strokeCount}`
       + ` samples=${d.samples} rate=${d.hz.toFixed(2)}Hz fields=${Object.entries(d.fields).map(([k, v]) => `${k}:${v}`).join(',')}`,
@@ -674,7 +683,7 @@ function renderTiers() {
   $('tier-hint').textContent = selectedTier.hint
 }
 
-/** 이 코스에 지난 기록이 있으면 카드에 보여준다 — 고스트가 나온다는 신호이기도 하다 */
+/** 이 코스에 지난 기록이 있으면 카드에 보여준다 — 달리는 동안 '내 최고' 칩이 이 기록과 견준다는 신호이기도 하다 */
 function pbLine(c: Course): string {
   const pb = personalBest(c.id)
   if (!pb) return ''
@@ -926,7 +935,7 @@ async function startRace() {
   void metronome.unlock()
   cues.primeSpeech()
   metronome.stop()
-  // 링크로 받은 친구 고스트가 이 코스 것이면 내 최고 기록 대신 친구가 옆 레인에 선다
+  // 링크로 받은 친구 고스트가 이 코스 것이면 내 최고 기록 대신 친구 기록과 견준다 (보트로 그리지는 않는다 — 옆 보트는 하나뿐)
   const friend = friendGhostFor(selectedCourse.id)
   const ghost = friend ? ghostTrackFrom(friend) : loadGhost(selectedCourse.id)
   // 개발 중에는 `?weather=seed`로 날씨 일정을 고정해 같은 하늘을 다시 볼 수 있다.
@@ -950,8 +959,12 @@ async function startRace() {
   if (knownHr) session.setExternalHeartRate(knownHr.bpm, knownHr.at)
   if (devicePaceDistrusted) session.presetPaceDistrust(true)
   lastPaceDistrusted = devicePaceDistrusted
-  // 맞춤인데 참고할 기록이 없으면 달리면서 잰다 — 출발 1분 30초에 내 페이스로 기준을 잡는다
-  session.autoPaceAt = selectedTier.id === AUTO_TIER_ID && !autoTierHasHistory() ? AUTO_PACE_AT_SEC : null
+  // 맞춤인데 참고할 기록이 없거나, 있어도 화면 페이스로 잰 기록이 아니면(예전 빌드의 기록) 달리면서 잰다 —
+  // 출발 1분 30초에 내 페이스로 기준을 잡는다
+  const autoSelected = selectedTier.id === AUTO_TIER_ID
+  session.autoPaceAt = autoSelected && !personalPace(loadHistory())?.measured ? AUTO_PACE_AT_SEC : null
+  // 맞춤(클래식)에서는 페이스 보트가 스스로 따라온다. 상어·추월에는 페이스 보트가 없다
+  session.followPace = autoSelected && selectedMode === 'classic'
   syncPaceButtons()
   ambience.reset(`${session.weatherSeed}:ambience`)
   void ambience.prepare()
@@ -1117,11 +1130,25 @@ function applyPaceSync(r: PaceSync) {
   raceTotal = session.projectedTotal()
   hud.setTotal(raceTotal)
   hud.pulseTarget()
-  showModeToast(
-    r.auto ? '페이스 보트를 내 페이스에 맞췄어요' : '페이스 보트를 옆으로 불렀어요',
-    `목표 ${formatSplitShort(r.base)}/500m · 지금부터 나란히 갑니다`, 'win',
-  )
-  appendBleLog({ at: Date.now(), level: 'info', code: r.auto ? 'pace.auto' : 'pace.sync', message: `base=${r.base}s measured=${r.split.toFixed(1)}s t=${session.elapsed.toFixed(0)}` }, true)
+  const target = `목표 ${formatSplitShort(r.base)}/500m`
+  const side = '지금부터 나란히 갑니다'
+  // 상어·추월에는 페이스 보트가 없다 — 바뀐 것은 목표 페이스(상어·라이벌의 속도 기준)뿐이다
+  const [title, sub] = session.mode !== 'classic'
+    ? ['목표 페이스를 내 페이스에 맞췄어요', target]
+    : r.kind === 'calibrate'
+      ? ['페이스 보트를 내 페이스에 맞췄어요', `${target} · ${side}`]
+      : r.kind === 'manual'
+        ? ['페이스 보트를 옆으로 불렀어요', `${target} · ${side}`]
+        : r.split === null
+          ? ['페이스 보트가 다시 옆으로 왔어요', `${target} 그대로 · ${side}`]
+          : r.gap > 0
+            ? ['페이스 보트를 따돌렸어요!', `${target}로 맞춰 다시 옆에 붙습니다`]
+            : ['페이스 보트가 기다려 줬어요', `${target} · ${side}`]
+  showModeToast(title, sub, 'win')
+  appendBleLog({
+    at: Date.now(), level: 'info', code: r.kind === 'calibrate' ? 'pace.auto' : r.kind === 'follow' ? 'pace.follow' : 'pace.sync',
+    message: `base=${r.base}s measured=${r.split === null ? '-' : `${r.split.toFixed(1)}s`} gap=${r.gap.toFixed(0)}m t=${session.elapsed.toFixed(0)}`,
+  }, true)
 }
 
 // '내 페이스로 맞추기' — 페이스 보트가 멀어졌을 때 HUD가 띄우는 단추 (raceHud가 보이고 숨긴다)
@@ -1431,7 +1458,9 @@ function showSummary() {
   // 끝난 직후엔 숫자보다 기분이 먼저다 — 진 경우에도 해낸 것(저은 거리·시간)부터 말하고 다음 목표를 준다
   const km = (m.distance / 1000).toFixed(2)
   const minutes = Math.max(1, Math.round(m.elapsed / 60))
-  const gapM = Math.abs(Math.round(m.gap))
+  // 페이스 보트 대비는 세션 전체의 합이다 — 달리는 중에 다시 옆으로 데려온 적이 있으면 그때까지의 차이가 들어 있다
+  const paceGap = m.gapTotal
+  const gapM = Math.abs(Math.round(paceGap))
   // 중간에 그만둔 날에 '끝까지 해냈다'고 하면 빈말이 된다 — 그날은 앉아서 저은 것을 알아봐 준다
   const effort = `<b>${minutes}분</b> 동안 <b>${km}km</b>를 저었어요. ${completed ? '끝까지 해낸 것 자체가 오늘의 승리예요.' : '오늘도 자리에 앉아 노를 잡은 것부터가 승리예요.'}`
   const lines = [
@@ -1448,7 +1477,7 @@ function showSummary() {
         // 페이스 보트를 옆으로 부른 직후에 끝내면 차이가 0m다 — '0m 따돌렸어요'라고 하지 않는다
         : gapM === 0
           ? `페이스 보트와 <b>나란히</b> 달렸어요. ${effort}`
-          : m.gap >= 0
+          : paceGap >= 0
             ? `<b>${s.course.name}</b>에서 페이스 보트를 <b>${gapM}m</b> 따돌렸어요! 오늘 노 젓기, 정말 멋졌어요.`
             : gapM <= 30
               ? `페이스 보트와 단 <b>${gapM}m</b> 차이! 거의 나란히 들어왔어요. 다음엔 분명 앞설 거예요.`
@@ -1479,7 +1508,7 @@ function showSummary() {
     }
   } else if (completed && !personalBest(s.course.id)) {
     // 친구 고스트와 탔어도 내 기록이 있으면 첫 완주가 아니다 — 내 기록 목록으로 판단한다 (아직 저장 전이다)
-    lines.push('이 코스 첫 완주예요. 다음부터는 오늘의 내가 옆 레인에서 함께 달려요.')
+    lines.push('이 코스 첫 완주예요. 다음부터는 달리는 동안 오늘 기록과 몇 m 차이인지 보여 드려요.')
   }
   $('screen-summary').classList.toggle('pb', newRecord)
   $('sum-verdict').innerHTML = lines.join('<br>')
@@ -1507,7 +1536,7 @@ function showSummary() {
       avgSpm,
       avgPower: avgPow,
       strokeCount: m.strokeCount,
-      gap: m.gap,
+      gap: paceGap,
       completed,
       curve: thinCurve(baseTrack),
     }
@@ -1567,7 +1596,7 @@ function showSummary() {
         `<span class="delta ${m.rival.passed > 0 ? 'good' : 'flat'}"><i>${m.rival.passed > 0 ? '▲' : '●'}</i><b class="num">${m.rival.passed}명</b><span>라이벌 추월</span></span>`,
         deltaChipHtml(m.rival.gap, 'm', `${m.rival.name} 대비`),
       ]
-      : [deltaChipHtml(m.gap, 'm', '페이스 보트 대비')]
+      : [deltaChipHtml(paceGap, 'm', '페이스 보트 대비')]
   // 목표 스플릿 대비는 페이스 보트와 같은 말이라 '평균 스플릿' 타일로 내렸고, 내 최고 대비는 배지(넘었을 때)와 다음 목표(못 미쳤을 때)가 말한다
   if (friendName && s.ghost && completed) chips.push(deltaChipHtml(m.distance - s.ghost.record.distance, 'm', `친구 ${friendName} 대비`))
   if (prepDone) chips.push(`<span class="delta flat"><i>●</i><b>${prepDone.label}</b><span>로잉 전 운동 · ${formatClock(prepDone.seconds)}</span></span>`)

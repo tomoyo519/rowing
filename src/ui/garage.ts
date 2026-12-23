@@ -89,7 +89,7 @@ function renderTop(hooks: SelectHooks) {
     <div class="friend-banner card${sharedGhostOn && same ? ' sel' : ''}" id="friend-banner">
       <div class="friend-text">
         <b>친구 ${escapeHtml(g.name)}</b>의 고스트 · ${escapeHtml(g.courseName)} · ${(g.distance / 1000).toFixed(2)} km · ${formatSplitShort(g.avgSplit)}/500m
-        <span class="friend-sub">${sharedGhostOn ? (same ? '이 코스를 타면 친구가 옆 레인에 섭니다 (내 최고 기록 대신)' : '아래 버튼으로 그 코스를 고르세요') : '꺼져 있어요'}</span>
+        <span class="friend-sub">${sharedGhostOn ? (same ? '이 코스를 타면 친구 기록과의 차이가 화면에 나옵니다 (내 최고 기록 대신)' : '아래 버튼으로 그 코스를 고르세요') : '꺼져 있어요'}</span>
       </div>
       <div class="friend-actions">
         ${!same || !sharedGhostOn ? '<button class="hr-btn" type="button" id="friend-pick">이 코스로 함께 타기</button>' : ''}
