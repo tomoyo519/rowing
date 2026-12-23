@@ -1445,11 +1445,14 @@ function showSummary() {
         ? (m.rival.passed > 0
           ? `<b>${s.course.name}</b>에서 라이벌 <b>${m.rival.passed}명</b>을 추월했어요! 마지막 상대 ‘${m.rival.name}’${m.rival.gap >= 0 ? '도 지나쳤어요.' : `까지 <b>${Math.round(-m.rival.gap)}m</b> 남았었어요.`}`
           : `‘${m.rival.name}’까지 <b>${Math.round(Math.max(0, -m.rival.gap))}m</b>. ${effort}`)
-        : m.gap >= 0
-          ? `<b>${s.course.name}</b>에서 페이스 보트를 <b>${gapM}m</b> 따돌렸어요! 오늘 노 젓기, 정말 멋졌어요.`
-          : gapM <= 30
-            ? `페이스 보트와 단 <b>${gapM}m</b> 차이! 거의 나란히 들어왔어요. 다음엔 분명 앞설 거예요.`
-            : effort,
+        // 페이스 보트를 옆으로 부른 직후에 끝내면 차이가 0m다 — '0m 따돌렸어요'라고 하지 않는다
+        : gapM === 0
+          ? `페이스 보트와 <b>나란히</b> 달렸어요. ${effort}`
+          : m.gap >= 0
+            ? `<b>${s.course.name}</b>에서 페이스 보트를 <b>${gapM}m</b> 따돌렸어요! 오늘 노 젓기, 정말 멋졌어요.`
+            : gapM <= 30
+              ? `페이스 보트와 단 <b>${gapM}m</b> 차이! 거의 나란히 들어왔어요. 다음엔 분명 앞설 거예요.`
+              : effort,
   ]
   if (completed && m.shark && m.shark.caught === 0) $('sum-title').textContent = '무사히 탈출!'
   if (completed && m.rival && m.rival.passed > 0) $('sum-title').textContent = `${m.rival.passed}명 추월!`
