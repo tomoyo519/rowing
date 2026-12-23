@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { coreRound } from '../game/prep'
-import { figurePose, FLOOR_Y, type FigurePose, type Pt } from './prepFigure'
+import { figurePose, FLOOR_Y, footTip, type FigurePose, type Pt } from './prepFigure'
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const points = (f: FigurePose): Pt[] => [f.head, f.neck, f.hip, ...f.arms.flat(), ...f.legs.flat()]
@@ -42,6 +42,29 @@ describe('준비 운동 동작 그림', () => {
       expect(dist(f.hip, knee)).toBeCloseTo(20, 6)
       expect(dist(f.neck, f.hip)).toBeCloseTo(26, 6)
     }
+  })
+
+  it('사람처럼 움직인다: 천천히 내려가 아래에서 잠깐 머물고 더 빨리 올라온다', () => {
+    const drop = (phase: number) => figurePose('squat', phase, 0, 0).hip[1] - figurePose('squat', 0, 0, 0).hip[1]
+    const bottom = drop(0.58)
+    expect(drop(0.56)).toBeCloseTo(bottom, 6)          // 머문다
+    expect(drop(0.6)).toBeCloseTo(bottom, 6)
+    expect(drop(0.5)).toBeLessThan(bottom)              // 절반이 지나도 아직 내려가는 중이다
+    expect(drop(0.3)).toBeLessThan(drop(0.5))
+    expect(drop(0.9)).toBeLessThan(drop(0.1) + 1)       // 올라오는 쪽이 더 빠르다
+    expect(drop(1)).toBeCloseTo(0, 6)
+  })
+
+  it('발끝은 보는 쪽을 향하고 바닥을 뚫지 않는다', () => {
+    const stand = figurePose(null, 0, 0, 0)
+    const [knee, ankle] = stand.legs[0]
+    expect(footTip(knee, ankle, 1)[0]).toBeGreaterThan(ankle[0] + 4)
+    expect(footTip(knee, ankle, -1)[0]).toBeLessThan(ankle[0] - 4)
+    for (const id of IDS) for (let i = 0; i <= 10; i++) {
+      const f = figurePose(id, i / 10, 1, 0)
+      for (const [k, a] of f.legs) expect(footTip(k, a, f.facing ?? 1)[1], id).toBeLessThanOrEqual(FLOOR_Y)
+    }
+    expect(figurePose('side-plank-r', 0, 0, 0).facing).toBe(-1)
   })
 
   it('러시안 트위스트는 셀 때마다 반대쪽으로 간다', () => {

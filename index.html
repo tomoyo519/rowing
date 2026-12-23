@@ -788,9 +788,13 @@
   .prep-fig { width: min(40vh, 34vw, 340px); aspect-ratio: 1; flex: none; }
   .prep-fig path, .prep-fig line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
   .prep-fig .floor { stroke: rgba(255,255,255,.16); stroke-width: 1; }
-  .prep-fig .near { stroke: var(--text); stroke-width: 3.2; }
-  .prep-fig .far { stroke: var(--muted); stroke-width: 3.2; }
-  .prep-fig .head { fill: var(--text); }
+  /* 사람 모양: 살·티셔츠·반바지·운동화. 뒤쪽 팔다리(.is-far)는 어둡게 */
+  .prep-fig .shadow { fill: rgba(0,0,0,.38); }
+  .prep-fig .p-skin { stroke: #f0c4a0; } .prep-fig .p-skin.is-far { stroke: #b98d6e; }
+  .prep-fig .p-shirt { stroke: var(--accent-2); } .prep-fig .p-shirt.is-far { stroke: #23806e; }
+  .prep-fig .p-shorts { stroke: #33486b; } .prep-fig .p-shorts.is-far { stroke: #22324d; }
+  .prep-fig .p-shoe { stroke: #f4f7fa; } .prep-fig .p-shoe.is-far { stroke: #9fb0c0; }
+  .prep-fig .p-hair-fill { fill: #3a2a22; } .prep-fig .p-skin-fill { fill: #f0c4a0; } .prep-fig .p-eye { fill: #2a1d18; }
   .prep-run[data-kind="rest"] .prep-fig { opacity: .45; }
   .prep-run.paused .prep-fig { opacity: .45; }
   .prep-ring-svg { position: absolute; inset: 0; transform: rotate(-90deg); }
@@ -1297,11 +1301,8 @@
       <div class="prep-name" id="prep-name">준비</div>
       <div class="prep-note" id="prep-note"></div>
       <div class="prep-stage">
-      <svg class="prep-fig" id="prep-fig" viewBox="0 0 100 100" role="img" aria-label="동작 그림">
+      <svg class="prep-fig" id="prep-fig" viewBox="0 -2 100 96" role="img" aria-label="동작 그림">
         <line class="floor" x1="6" y1="89.5" x2="94" y2="89.5"/>
-        <path class="far" d=""/>
-        <path class="near" d=""/>
-        <circle class="head" cx="50" cy="14" r="6"/>
       </svg>
       <div class="prep-ring-wrap">
         <svg class="prep-ring-svg" viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="46"/><circle class="fg" id="prep-ring" cx="50" cy="50" r="46" pathLength="1"/></svg>
