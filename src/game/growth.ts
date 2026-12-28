@@ -1,13 +1,14 @@
 import { totalDistance, type SessionRecord } from './history'
 import { addDays, dateKeyOf } from './journal'
-import { PERSONAL_PACE_MIN_SECONDS, PERSONAL_PACE_SESSIONS } from './personalPace'
+import { PERSONAL_PACE_MIN_SECONDS, PERSONAL_PACE_SESSIONS, PERSONAL_PACE_SPLIT_MAX, PERSONAL_PACE_SPLIT_MIN } from './personalPace'
 import { weekStart } from './progress'
 
 /**
  * 과거의 나와 지금의 나 — 기록 화면의 성장 비교.
  *
  * 하루 기록은 컨디션에 흔들리므로 한 번과 한 번을 견주지 않고 몇 번의 평균끼리 견준다.
- * '지금의 나'는 맞춤 페이스(personalPace.ts)와 같은 기준이다: 5분 이상 탄 최근 세 번의 평균.
+ * '지금의 나'는 맞춤 페이스(personalPace.ts)와 같은 기준이다: 5분 이상 탔고 페이스로 볼 수 있는(1:00~5:00/500m) 최근 세 번의 평균.
+ * 값은 화면에 적히는 평균 스플릿(avgSplit, 거리로 낸 값)이다 — 아래 목록의 숫자와 같은 숫자를 평균 낸다.
  * 코스마다 강도가 달라 '전체'는 대략의 흐름이고, 코스를 고르면 같은 코스 완주끼리 같은 자로 잰다.
  *
  * 순수 함수다 (DOM·저장소 없음). 화면은 ui/growthPanel.ts.
@@ -17,6 +18,8 @@ import { weekStart } from './progress'
 export const WINDOW = PERSONAL_PACE_SESSIONS
 /** 이보다 짧게 끊은 기록은 견주지 않는다 (초) */
 export const MIN_SECONDS = PERSONAL_PACE_MIN_SECONDS
+/** 페이스로 볼 수 있는 범위 (초/500m). 벗어난 기록(거의 멈춰 있었거나 값이 튄 것)은 견주지 않는다 — 평균과 최고를 흐린다 */
+export const SPLIT_RANGE = [PERSONAL_PACE_SPLIT_MIN, PERSONAL_PACE_SPLIT_MAX] as const
 /** 한 구간의 주 수 — '최근 4주'와 '그 전 4주' */
 export const BLOCK_WEEKS = 4
 
@@ -36,11 +39,10 @@ export interface Metric {
 }
 
 const positive = (v: number): number | null => (typeof v === 'number' && isFinite(v) && v > 0 ? v : null)
-/** 페이스로 읽을 수 있는 가장 느린 값 (초/500m) — 이보다 크면 화면에 '--:--'로 찍힌다 (physics.formatSplit) */
-const SPLIT_MAX = 600
+const paceOf = (v: number): number | null => (positive(v) !== null && v >= SPLIT_RANGE[0] && v <= SPLIT_RANGE[1] ? v : null)
 
 export const METRICS: readonly Metric[] = [
-  { id: 'pace', label: '페이스', unit: '/500m', lowerIsBetter: true, digits: 1, epsilon: 0.5, value: r => (r.avgSplit <= SPLIT_MAX ? positive(r.avgSplit) : null) },
+  { id: 'pace', label: '페이스', unit: '/500m', lowerIsBetter: true, digits: 1, epsilon: 0.5, value: r => paceOf(r.avgSplit) },
   { id: 'power', label: '평균 파워', unit: 'W', lowerIsBetter: false, digits: 0, epsilon: 1, value: r => positive(r.avgPower) },
   { id: 'stroke', label: '스트로크당 거리', unit: 'm', lowerIsBetter: false, digits: 1, epsilon: 0.1, value: r => positive(r.distance / r.strokeCount) },
   { id: 'distance', label: '세션당 거리', unit: 'km', lowerIsBetter: false, digits: 2, epsilon: 0.01, value: r => positive(totalDistance(r) / 1000) },

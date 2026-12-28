@@ -4,7 +4,7 @@ import {
 } from '../game/growth'
 import { totalDistance, type SessionRecord } from '../game/history'
 import { dateKeyOf } from '../game/journal'
-import { formatSplit } from '../game/physics'
+import { formatSplit, formatSplitShort } from '../game/physics'
 import { escapeHtml, niceSplitDomain } from './charts'
 
 /**
@@ -128,8 +128,6 @@ function tileHtml(c: MetricChange, cmp: Comparison, rows: readonly SessionRecord
 // ── 그래프 ──────────────────────────────────────────────────
 
 const round6 = (v: number) => Math.round(v * 1e6) / 1e6
-/** 페이스 축 눈금의 m:ss. 눈금은 값보다 넓게 잡혀 10분을 넘을 수 있다 — formatSplitShort는 그런 값을 '--:--'로 적는다 */
-const splitTick = (v: number) => `${Math.floor(v / 60)}:${String(Math.round(v % 60)).padStart(2, '0')}`
 
 /** 1·2·5 계열의 깔끔한 축. 눈금 칸은 다섯을 넘지 않고, 0 아래로 내려가지 않는다 */
 export function niceDomain(lo: number, hi: number): { lo: number; hi: number; step: number } {
@@ -168,7 +166,7 @@ export function buildGrowthChart(points: readonly GrowthPoint[], id: MetricId, r
   const vs = [...points.map(p => p.value), ...(ref ? [ref.value] : [])]
   const min = Math.min(...vs), max = Math.max(...vs)
   const pad = Math.max((max - min) * 0.12, max * 0.01)
-  const { lo, hi, step } = id === 'pace' ? niceSplitDomain(Math.max(0, min - pad), max + pad) : niceDomain(min - pad, max + pad)
+  const { lo, hi, step } = id === 'pace' ? niceSplitDomain(min - pad, max + pad) : niceDomain(min - pad, max + pad)
   const inner = W - plot.l - plot.r - 16
   const x = (i: number) => plot.l + 8 + (i / (points.length - 1)) * inner
   const y = (v: number) => {
@@ -181,7 +179,7 @@ export function buildGrowthChart(points: readonly GrowthPoint[], id: MetricId, r
   for (let k = 0; k <= ticks; k++) {
     const v = lo + k * step
     svg += `<line class="hgrid" x1="${plot.l}" x2="${W - plot.r}" y1="${f1(y(v))}" y2="${f1(y(v))}"/>`
-    if (ticks <= 6 || k % 2 === 0) svg += `<text class="htick num" x="${plot.l - 8}" y="${f1(y(v) + 3.5)}" text-anchor="end">${id === 'pace' ? splitTick(v) : v.toFixed(digits)}</text>`
+    if (ticks <= 6 || k % 2 === 0) svg += `<text class="htick num" x="${plot.l - 8}" y="${f1(y(v) + 3.5)}" text-anchor="end">${id === 'pace' ? formatSplitShort(v) : v.toFixed(digits)}</text>`
   }
   // 날짜는 처음과 끝, 넉넉하면 가운데도
   const last = points.length - 1

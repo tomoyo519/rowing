@@ -15,9 +15,9 @@ import { BASE_SPLIT_MAX, BASE_SPLIT_MIN } from './state'
 export const PERSONAL_PACE_SESSIONS = 3
 /** 이보다 짧은(초) 기록은 내 페이스로 보지 않는다 — 시험 삼아 탄 것 */
 export const PERSONAL_PACE_MIN_SECONDS = 300
-/** 페이스로 볼 수 있는 범위 (초/500m) */
-const SPLIT_MIN = 60
-const SPLIT_MAX = 300
+/** 페이스로 볼 수 있는 범위 (초/500m) — 기록 화면의 성장 비교(growth.ts)도 같은 범위의 기록만 견준다 */
+export const PERSONAL_PACE_SPLIT_MIN = 60
+export const PERSONAL_PACE_SPLIT_MAX = 300
 
 /**
  * 기록 하나를 '기준 스플릿'(강도 1.0일 때의 스플릿)으로 환산한다.
@@ -27,7 +27,7 @@ const SPLIT_MAX = 300
  */
 export function baseEquivalent(r: Pick<SessionRecord, 'courseId' | 'elapsed' | 'avgSplit' | 'paceSplit'>): number | null {
   const split = r.paceSplit ?? r.avgSplit
-  if (!isFinite(split) || split < SPLIT_MIN || split > SPLIT_MAX || !(r.elapsed >= PERSONAL_PACE_MIN_SECONDS)) return null
+  if (!isFinite(split) || split < PERSONAL_PACE_SPLIT_MIN || split > PERSONAL_PACE_SPLIT_MAX || !(r.elapsed >= PERSONAL_PACE_MIN_SECONDS)) return null
   const course = COURSES.find(c => c.id === r.courseId)
   const mean = course ? meanIntensityBetween(course.profile, 0, r.elapsed) : 1
   return split * mean

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  BLOCK_WEEKS, WINDOW, comparable, compare, courseKey, courseOptions, distanceAt, growthSeries, inCourse, previousSame, recentStart, weeklyVolume,
+  BLOCK_WEEKS, SPLIT_RANGE, WINDOW, comparable, compare, courseKey, courseOptions, distanceAt, growthSeries, inCourse, previousSame, recentStart, weeklyVolume,
 } from './growth'
 import type { SessionRecord } from './history'
 import { buildGrowthChart, buildWeeksChart, gainText, headline, niceDomain, sparkSvg, valueText } from '../ui/growthPanel'
@@ -102,11 +102,13 @@ describe('과거의 나와 지금의 나', () => {
     expect(courseOptions(h)).toEqual([{ key: courseKey(a), label: '한강 30분', count: 2 }])
   })
 
-  it('페이스로 읽을 수 없는 기록(멈춘 기기의 10분 넘는 스플릿, 0, NaN)은 견주지 않는다', () => {
-    const ok = rec('2026-12-01')
-    const h = [ok, rec('2026-12-02', { avgSplit: 601 }), rec('2026-12-03', { avgSplit: 0 }), rec('2026-12-04', { avgSplit: NaN }), rec('2026-12-05', { avgSplit: Infinity })]
-    expect(comparable(h).map(r => r.id)).toEqual([ok.id])
-    expect(inCourse(h)).toHaveLength(5)   // 저은 거리는 그대로 센다
+  it('페이스로 볼 수 없는 기록(거의 멈춰 있던 것, 튄 값, 0, NaN)은 견주지 않는다 — 맞춤 페이스와 같은 범위다', () => {
+    expect(SPLIT_RANGE).toEqual([60, 300])
+    const ok = [rec('2026-12-01', { avgSplit: 60 }), rec('2026-12-02', { avgSplit: 300 })]
+    const h = [...ok, ...[59.9, 300.1, 598, 0, -150, NaN, Infinity].map((avgSplit, i) => rec(`2026-12-${10 + i}`, { avgSplit }))]
+    expect(comparable(h).map(r => r.id)).toEqual(ok.map(r => r.id))
+    expect(growthSeries(h, 'pace').map(p => p.value)).toEqual([60, 300])
+    expect(inCourse(h)).toHaveLength(9)   // 저은 거리는 그대로 센다
   })
 
   it('지난번은 같은 코스의 바로 앞 완주다', () => {
@@ -159,17 +161,12 @@ describe('흐름 그래프', () => {
     }
   })
 
-  it('아주 느린 페이스도 읽을 수 있게 적는다 — 60.0초도, 축의 --:--도 없다', () => {
+  it('페이스는 0.1초로 반올림해 적는다 — 1:59.96이 1:60.0이 되지 않는다', () => {
     expect(valueText('pace', 119.96)).toBe('2:00.0')
     expect(valueText('pace', 143.14)).toBe('2:23.1')
-    // 10분/500m에 가까운 기록: 눈금이 10분을 넘어가도 숫자로 적는다
-    const slow = [rec('2026-12-01', { avgSplit: 598 }), rec('2026-12-02', { avgSplit: 420 })]
-    const html = buildGrowthChart(growthSeries(slow, 'pace'), 'pace', null, 600)!.html
-    expect(html).not.toMatch(/--:--|NaN|:60/)
-    expect([...html.matchAll(/class="htick num"[^>]*text-anchor="end">(\d+):(\d\d)</g)].length).toBeGreaterThanOrEqual(3)
-    // 범위가 0 아래로 내려가지 않는다
-    const wide = [rec('2026-12-01', { avgSplit: 30 }), rec('2026-12-02', { avgSplit: 590 })]
-    expect(buildGrowthChart(growthSeries(wide, 'pace'), 'pace', null, 600)!.html).not.toMatch(/>-\d|--:--|NaN/)
+    // 가장 느린 기록(5:00)이 있어도 축에 읽을 수 없는 눈금이 없다
+    const slow = [rec('2026-12-01', { avgSplit: 300 }), rec('2026-12-02', { avgSplit: 180 })]
+    expect(buildGrowthChart(growthSeries(slow, 'pace'), 'pace', null, 600)!.html).not.toMatch(/--:--|NaN|:60/)
   })
 
   it('기록이 많아 점이 붙으면 점을 빼고 선과 최고만 남긴다', () => {
