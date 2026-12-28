@@ -23,23 +23,47 @@ export interface PrepPlan {
 
 export type PrepStep =
   /** 횟수 운동 — tempo(분당 횟수)에 맞춰 자동으로 센다 */
-  | { kind: 'reps'; id: string; name: string; note: string; reps: number; tempo: number; extra?: true }
+  | { kind: 'reps'; id: string; name: string; note: string; reps: number; tempo: number; extra?: true; tempoKey?: string }
   /** 버티기 — 초를 센다 */
   | { kind: 'hold'; id: string; name: string; note: string; seconds: number; extra?: true }
   | { kind: 'rest'; name: string; seconds: number }
 
 /** 선택 화면의 스쿼트 개수 */
 export const SQUAT_CHOICES: readonly number[] = [0, 50, 100, 200, 300]
-/** 한 세트의 최대 개수 — 200개는 50개씩 4세트 */
-export const SQUAT_SET_MAX = 50
+/**
+ * 스쿼트는 힙으뜸 '스쿼트 200개 챌린지 (2026 리뉴얼)' 영상(youtube xOEMoCdK6x8)의 짜임을 그대로 따른다 —
+ * 20개씩 10세트, 세트 사이 20초 휴식, 6세트(101~120개)는 와이드 스쿼트.
+ * 박자는 영상 화면의 휴식 타이머로 잰 세트 길이(초)에서 구했다: 49.0·51.2·54.8·59.8·46.4·54.8·49.4·49.4·44.0·43.8.
+ */
+export const SQUAT_SET_MAX = 20
 /** 세트 사이 휴식 (초) */
-export const SQUAT_REST_SEC = 30
-/** 스쿼트 기본 박자 (분당 횟수) — 2초에 하나 */
-export const SQUAT_TEMPO = 30
+export const SQUAT_REST_SEC = 20
+export interface SquatSetStyle { tempo: number; note: string; wide?: true }
+/** 영상의 세트별 박자(분당 횟수)와 안내. 200개를 넘으면 처음부터 다시 돈다 */
+export const SQUAT_VIDEO_SETS: readonly SquatSetStyle[] = [
+  { tempo: 24, note: '워밍업 — 하프 스쿼트로 가볍게' },
+  { tempo: 23, note: '조금 더 깊게, 일어나서는 골반까지 완전히 폅니다' },
+  { tempo: 22, note: '마시며 앉고 내쉬며 일어납니다' },
+  { tempo: 20, note: '내려가서 1초, 일어나서 1초 멈춥니다' },
+  { tempo: 26, note: '손을 가슴 앞에 모으고 조금 빠르게' },
+  { tempo: 22, note: '다리를 넓게, 무릎은 발끝 방향 · 팔은 앞으로 뻗습니다', wide: true },
+  { tempo: 24, note: '리듬 그대로, 멈추지 말고' },
+  { tempo: 24, note: '자세를 더 바르게 — 아래에서 잠깐 멈춥니다' },
+  { tempo: 27, note: '조금 더 빠르게, 속으로 개수를 셉니다' },
+  { tempo: 27, note: '마지막 — 일어날 때 폭발적으로' },
+]
+/** 스쿼트 기본 박자 (분당 횟수) — 영상 1세트 */
+export const SQUAT_TEMPO = SQUAT_VIDEO_SETS[0]!.tempo
+/** 스쿼트 세트인지 (와이드 포함) — 개수는 스쿼트로 센다 */
+export const isSquatId = (id: string): boolean => id === 'squat' || id === 'wide-squat'
 /** 시작 전 준비 시간 (초) — 시작을 누르고 자리에 설 틈 */
 export const PREP_LEAD_SEC = 5
-/** 코어 동작 사이 휴식 (초) */
+/** 추가 운동의 동작 사이 휴식 (초) */
 export const CORE_REST_SEC = 15
+/** 코어 한 동작의 길이 (초) — 영상은 모든 동작을 30초씩 한다 */
+export const CORE_MOVE_SEC = 30
+/** 코어 두 동작마다 휴식 (초) */
+export const CORE_PAIR_REST_SEC = 10
 /** 스쿼트를 마치고 코어로 넘어갈 때, 코어 라운드 사이 (초) */
 export const BLOCK_REST_SEC = 30
 /** 박자 조절 범위와 폭 (분당 횟수) */
@@ -64,35 +88,44 @@ export function hasPrep(plan: PrepPlan): boolean {
   return plan.squats > 0 || plan.core !== 'none' || (plan.extras?.length ?? 0) > 0
 }
 
-/** 총 개수를 세트로 나눈다 — 한 세트는 50개까지, 세트끼리는 고르게 (120 → 40·40·40) */
+/** 총 개수를 세트로 나눈다 — 영상처럼 20개씩, 남는 개수는 마지막 세트 (50 → 20·20·10) */
 export function squatSets(total: number): number[] {
   const n = Math.max(0, Math.floor(total))
-  if (n === 0) return []
-  const sets = Math.ceil(n / SQUAT_SET_MAX)
-  const base = Math.floor(n / sets)
-  const extra = n - base * sets
-  return Array.from({ length: sets }, (_, i) => base + (i < extra ? 1 : 0))
+  const sets: number[] = []
+  for (let left = n; left > 0; left -= SQUAT_SET_MAX) sets.push(Math.min(SQUAT_SET_MAX, left))
+  return sets
 }
 
-/** 코어 한 라운드 — 플랭크·크런치·레그 레이즈·러시안 트위스트·사이드 플랭크(좌우)·버드독. 약 6분 */
+/**
+ * 코어는 힙으뜸 '짧고 굵게 복근만들기 2주 챌린지' 영상(youtube QSZ0mUGO_CA)의 짜임을 그대로 따른다 —
+ * 15가지 동작을 30초씩, 두 동작을 하고 10초 휴식. 한 라운드 8분 40초.
+ * 전부 시간으로 하는 동작이라 횟수는 세지 않는다. 이름·순서는 영상 화면의 목록, 안내는 영상 자막에서 옮겼다.
+ */
+export const CORE_VIDEO_MOVES: readonly { id: string; name: string; note: string }[] = [
+  { id: 'single-leg-raise', name: '싱글 레그 레이즈', note: '상체를 들고 한 다리씩 내렸다 올립니다 · 목이 힘들면 머리를 내려놓고' },
+  { id: 'reverse-crunch', name: '리버스 크런치', note: '아랫배 힘으로 엉덩이를 살짝 들었다 천천히 내립니다' },
+  { id: 'plank-toe-tap', name: '플랭크 토 탭', note: '한 발씩 골반 아래를 찍고 뒤로 · 엉덩이와 몸통은 그대로' },
+  { id: 'cross-climber', name: '크로스 바디 마운틴 클라이머', note: '무릎을 반대쪽 팔꿈치로 · 엉덩이는 틀지 않습니다' },
+  { id: 'twist', name: '러시안 트위스트', note: '꼬리뼈를 살짝 말고 천천히 좌우로 · 돌릴 때마다 내쉽니다' },
+  { id: 'in-out', name: '인 앤 아웃', note: '손은 엉덩이 뒤 · 다리를 멀리 보냈다 당기며 내쉽니다' },
+  { id: 'hundred', name: '헌드레드', note: '다섯 번 마시고 다섯 번 내쉽니다 · 처음이면 다리는 90도' },
+  { id: 'crunch', name: '크런치', note: '턱을 당기고 가슴을 접어 올립니다 · 엉덩이는 바닥에' },
+  { id: 'core-climber', name: '마운틴 클라이머', note: '무릎을 같은 쪽 팔꿈치로 · 엉덩이 높이를 지킵니다' },
+  { id: 'plank', name: '플랭크', note: '팔꿈치를 대고 뒤꿈치부터 정수리까지 일직선' },
+  { id: 'scissor', name: '시저', note: '상체를 든 채 한 다리씩 가볍게 당깁니다 · 상체는 그대로' },
+  { id: 'bicycle-crunch', name: '바이시클 크런치', note: '팔꿈치와 반대쪽 무릎을 교차 · 허리는 뜨지 않게' },
+  { id: 'double-leg-stretch', name: '더블 레그 스트레치', note: '마시며 팔다리를 멀리, 내쉬며 팔로 원을 그려 다리를 안습니다' },
+  { id: 'straight-leg-pulse', name: '스트레이트 레그 펄스', note: '상체를 든 채 짧게 열 번, 잠시 누웠다 다시' },
+  { id: 'up-down-plank', name: '업 앤 다운 플랭크', note: '팔꿈치와 손을 번갈아 짚습니다 · 버거우면 플랭크로' },
+]
+
+/** 코어 한 라운드 — 영상의 15동작을 30초씩, 두 동작마다 10초 휴식 */
 export function coreRound(round: number, rounds: number): PrepStep[] {
   const tag = rounds > 1 ? ` · ${round}/${rounds}라운드` : ''
-  const rest = (seconds = CORE_REST_SEC, name = '휴식'): PrepStep => ({ kind: 'rest', name, seconds })
-  return [
-    { kind: 'hold', id: 'plank', name: '플랭크', note: `팔꿈치는 어깨 아래, 머리부터 발끝까지 일직선${tag}`, seconds: 40 },
-    rest(),
-    { kind: 'reps', id: 'crunch', name: '크런치', note: `턱을 당기고 어깨만 들어 올립니다${tag}`, reps: 20, tempo: 30 },
-    rest(),
-    { kind: 'reps', id: 'leg-raise', name: '레그 레이즈', note: `허리를 바닥에 붙이고 천천히 내립니다${tag}`, reps: 15, tempo: 20 },
-    rest(),
-    { kind: 'reps', id: 'twist', name: '러시안 트위스트', note: `좌우 한 번씩 셉니다${tag}`, reps: 30, tempo: 50 },
-    rest(),
-    { kind: 'hold', id: 'side-plank-l', name: '사이드 플랭크 (왼쪽)', note: `골반이 처지지 않게${tag}`, seconds: 30 },
-    rest(5, '방향 바꾸기'),
-    { kind: 'hold', id: 'side-plank-r', name: '사이드 플랭크 (오른쪽)', note: `골반이 처지지 않게${tag}`, seconds: 30 },
-    rest(),
-    { kind: 'reps', id: 'bird-dog', name: '버드독', note: `반대쪽 팔과 다리를 길게, 좌우 번갈아${tag}`, reps: 20, tempo: 20 },
-  ]
+  return CORE_VIDEO_MOVES.flatMap((m, i): PrepStep[] => {
+    const step: PrepStep = { kind: 'hold', id: m.id, name: m.name, note: `${m.note}${tag}`, seconds: CORE_MOVE_SEC }
+    return i > 0 && i % 2 === 0 ? [{ kind: 'rest', name: '휴식', seconds: CORE_PAIR_REST_SEC }, step] : [step]
+  })
 }
 
 /**
@@ -155,10 +188,13 @@ export function buildPrepSteps(plan: PrepPlan): PrepStep[] {
   const sets = squatSets(plan.squats)
   sets.forEach((reps, i) => {
     if (i > 0) steps.push({ kind: 'rest', name: '휴식', seconds: SQUAT_REST_SEC })
+    const slot = i % SQUAT_VIDEO_SETS.length
+    const style = SQUAT_VIDEO_SETS[slot]!
     steps.push({
-      kind: 'reps', id: 'squat', name: '스쿼트',
-      note: sets.length > 1 ? `${i + 1}세트 / ${sets.length}세트 · 무릎은 발끝 방향, 엉덩이를 뒤로` : '무릎은 발끝 방향, 엉덩이를 뒤로',
-      reps, tempo: SQUAT_TEMPO,
+      kind: 'reps', id: style.wide ? 'wide-squat' : 'squat', name: style.wide ? '와이드 스쿼트' : '스쿼트',
+      note: sets.length > 1 ? `${i + 1}세트 / ${sets.length}세트 · ${style.note}` : style.note,
+      // 박자를 바꾸면 그 세트에만 남는다 — 세트마다 빠르기가 다르다
+      reps, tempo: style.tempo, tempoKey: `squat-set-${slot + 1}`,
     })
   })
   const rounds = plan.core === 'two' ? 2 : plan.core === 'one' ? 1 : 0
@@ -188,6 +224,9 @@ export function prepLabel(plan: PrepPlan): string {
   for (const block of extrasOf(plan)) parts.push(block.label)
   return parts.join(' · ')
 }
+
+/** 저장한 박자를 찾는 열쇠 — 보통은 동작 id, 스쿼트는 세트마다 따로 */
+export const tempoKeyOf = (step: PrepStep & { kind: 'reps' }): string => step.tempoKey ?? step.id
 
 export type PrepEvent =
   /** 새 단계가 시작됐다 */
@@ -270,7 +309,7 @@ export class PrepRunner {
   }
 
   tempoOf(step: PrepStep & { kind: 'reps' }): number {
-    return this.tempos[step.id] ?? step.tempo
+    return this.tempos[tempoKeyOf(step)] ?? step.tempo
   }
 
   /** 바꾼 박자들 — 저장해 두었다 다음에 쓴다 */
@@ -339,7 +378,7 @@ export class PrepRunner {
   private advance(events: PrepEvent[]) {
     const s = this.steps[this.index]!
     if (s.kind === 'reps') {
-      if (s.id === 'squat') this.squats += this.count
+      if (isSquatId(s.id)) this.squats += this.count
       else if (s.extra) this.extraReps += this.count
       else this.coreReps += this.count
     } else if (s.kind === 'hold') {
@@ -384,7 +423,7 @@ export class PrepRunner {
     const s = this.step
     if (!s || s.kind !== 'reps') return 0
     const clamped = Math.max(TEMPO_MIN, Math.min(TEMPO_MAX, Math.round(perMin)))
-    this.tempos[s.id] = clamped
+    this.tempos[tempoKeyOf(s)] = clamped
     return clamped
   }
 
@@ -397,7 +436,7 @@ export class PrepRunner {
     if (this.done) return events
     const s = this.steps[this.index]!
     if (s.kind === 'reps') {
-      if (s.id === 'squat') this.squats += this.count
+      if (isSquatId(s.id)) this.squats += this.count
       else if (s.extra) this.extraReps += this.count
       else this.coreReps += this.count
     } else if (s.kind === 'hold') {

@@ -1,5 +1,5 @@
 import {
-  buildPrepSteps, prepCoins, prepEstimateSec, PrepRunner, loadPrepTempos, savePrepTempos, savePrepEntry, TEMPO_STEP,
+  buildPrepSteps, isSquatId, prepCoins, prepEstimateSec, PrepRunner, loadPrepTempos, savePrepTempos, savePrepEntry, TEMPO_STEP,
   type PrepEvent, type PrepPlan, type PrepStep, type PrepSummary,
 } from '../game/prep'
 import { addCoins, loadWallet, saveWallet } from '../game/wallet'
@@ -24,7 +24,7 @@ export interface PrepCallbacks {
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
 function stepTitle(step: PrepStep): string {
-  if (step.kind === 'reps') return `${step.name} ${step.reps}${step.id === 'squat' ? '개' : '회'}`
+  if (step.kind === 'reps') return `${step.name} ${step.reps}${isSquatId(step.id) ? '개' : '회'}`
   if (step.kind === 'hold') return `${step.name} ${step.seconds}초`
   return `${step.name} ${step.seconds}초`
 }

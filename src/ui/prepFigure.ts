@@ -47,14 +47,6 @@ const limb = (from: Pt, deg1: number, len1: number, deg2: number, len2: number):
   const a = at(from, deg1, len1)
   return [a, at(a, deg2, len2)]
 }
-const mirror = (p: Pt): Pt => [100 - p[0], p[1]]
-const mirrorPose = (f: FigurePose): FigurePose => ({
-  facing: -1, prop: f.prop,
-  head: mirror(f.head), neck: mirror(f.neck), hip: mirror(f.hip),
-  arms: [[mirror(f.arms[0][0]), mirror(f.arms[0][1])], [mirror(f.arms[1][0]), mirror(f.arms[1][1])]],
-  legs: [[mirror(f.legs[0][0]), mirror(f.legs[0][1])], [mirror(f.legs[1][0]), mirror(f.legs[1][1])]],
-})
-
 /**
  * 두 마디 관절(허벅지+정강이, 위팔+아래팔)의 가운데 관절 자리. 닿지 않는 거리면 곧게 편다.
  * @param bend +1이면 from→to를 보는 방향의 왼쪽(화면에서는 위·앞)으로, -1이면 반대로 굽는다
@@ -148,8 +140,13 @@ function superman(s: number): FigurePose {
   return { head: at(neck, up + 10, HEAD), neck, hip, arms: [a, a], legs: [lg, lg] }
 }
 
-/** @param drive 0~1: 가까운 쪽 무릎이 가슴으로 온 정도 (먼 쪽은 반대) */
-function mountainClimber(drive: number): FigurePose {
+/**
+ * 손을 짚은 플랭크에서 무릎을 당긴다.
+ * @param near 0~1: 가까운 쪽 무릎이 가슴으로 온 정도
+ * @param far  먼 쪽 무릎
+ * @param tuck 0이면 발이 바닥을 스치고(토 탭), 1이면 무릎을 팔꿈치까지 높이 당긴다
+ */
+function climber(near: number, far: number, tuck = 0): FigurePose {
   const hand: Pt = [70, FLOOR_Y]
   const neck: Pt = [68, FLOOR_Y - ARM * 2 + 0.5]
   const hip: Pt = [43, 66]
@@ -158,12 +155,12 @@ function mountainClimber(drive: number): FigurePose {
   // 뻗은 다리는 발끝이 바닥에 닿는 각도, 당긴 다리는 무릎이 가슴 쪽으로
   const back = 180 + deg(Math.asin((FLOOR_Y - hip[1]) / (THIGH + SHIN)))
   const one = (t: number): readonly [Pt, Pt] => {
-    const knee = at(hip, lerp(back, 325, t), THIGH)
-    // 발은 바닥을 스치듯 — 가운데에서 살짝 뜬다
-    const drop = Math.max(0, Math.min(SHIN, FLOOR_Y - 4 * Math.sin(Math.PI * t) - knee[1]))
+    const knee = at(hip, lerp(back, 325 + 20 * tuck, t), THIGH)
+    // 발은 바닥을 스치듯 — 가운데에서 살짝 뜬다. 높이 당길 때는 끝에서도 떠 있다
+    const drop = Math.max(0, Math.min(SHIN, FLOOR_Y - 4 * Math.sin(Math.PI * t) - 6 * tuck * t - knee[1]))
     return [knee, at(knee, 180 + deg(Math.asin(drop / SHIN)), SHIN)]
   }
-  return { head: at(neck, 18, HEAD), neck, hip, arms: [a, a], legs: [one(drive), one(1 - drive)] }
+  return { head: at(neck, 18, HEAD), neck, hip, arms: [a, a], legs: [one(near), one(far)] }
 }
 
 /** 앞에서 본 모습 — 팔다리를 좌우로 벌린다 */
@@ -254,6 +251,17 @@ function squat(s: number): FigurePose {
   return { head: at(neck, lean, HEAD), neck, hip, arms: [arm, arm], legs: [[knee, foot], [knee, foot]] }
 }
 
+/** 와이드 스쿼트 — 앞에서 본 모습. 발을 넓게 딛고 무릎을 발끝(바깥) 방향으로 벌리며 내려간다 */
+function wideSquat(s: number): FigurePose {
+  const spread = 15
+  const hip: Pt = [50, FLOOR_Y - lerp(37, 20, s)]
+  const neck = at(hip, 90, TORSO)
+  const l = (dir: 1 | -1): readonly [Pt, Pt] => leg(hip, [50 + dir * spread, FLOOR_Y], dir)
+  // 차렷했다가 내려가며 두 손을 가슴 앞으로 모은다 (앞에서 보면 앞으로 뻗은 팔은 짧게 보인다)
+  const a = (dir: 1 | -1): readonly [Pt, Pt] => arm2(neck, mid([50 + dir * 4, neck[1] + 23.5], [50 + dir * 2, neck[1] + 8], s), dir)
+  return { head: at(neck, 90, HEAD), neck, hip, arms: [a(1), a(-1)], legs: [l(1), l(-1)] }
+}
+
 function plank(breath: number): FigurePose {
   const foot: Pt = [16, FLOOR_Y]
   const neck: Pt = [70, 66 + breath]
@@ -262,18 +270,6 @@ function plank(breath: number): FigurePose {
   const elbow: Pt = [70, FLOOR_Y]
   const hand: Pt = [70 + ARM, FLOOR_Y]
   return { head: at(neck, 22, HEAD), neck, hip, arms: [[elbow, hand], [elbow, hand]], legs: [[knee, foot], [knee, foot]] }
-}
-
-function sidePlank(breath: number): FigurePose {
-  const foot: Pt = [16, FLOOR_Y]
-  const neck: Pt = [68, 58 + breath]
-  const hip = mid(foot, neck, 0.52)
-  const knee = mid(foot, hip)
-  const elbow: Pt = [68, FLOOR_Y - 12]
-  const down: readonly [Pt, Pt] = [elbow, [68 + ARM, FLOOR_Y]]
-  // 위쪽 팔은 하늘로
-  const up = limb(neck, 92, ARM, 92, ARM)
-  return { head: at(neck, 30, HEAD), neck, hip, arms: [down, up], legs: [[knee, foot], [knee, foot]] }
 }
 
 function crunch(s: number): FigurePose {
@@ -287,64 +283,160 @@ function crunch(s: number): FigurePose {
   return { head, neck, hip, arms: [arm, arm], legs: [leg, leg] }
 }
 
-function legRaise(s: number): FigurePose {
-  const hip: Pt = [48, FLOOR_Y - 1]
-  const neck = at(hip, 180, TORSO)
-  const a = lerp(6, 86, s)
-  const leg = limb(hip, a, THIGH, a, SHIN)
-  const arm: readonly [Pt, Pt] = [[neck[0] + ARM, FLOOR_Y], [neck[0] + ARM * 2, FLOOR_Y]]
-  return { head: at(neck, 176, HEAD), neck, hip, arms: [arm, arm], legs: [leg, leg] }
+// ── 코어: 영상(QSZ0mUGO_CA)의 동작들. 전부 30초씩 시간으로 하므로 그림은 흐른 시간으로 움직인다 ──
+/** 손이 닿는 데까지만 뻗는다 — 멀면 그 방향으로 팔을 곧게 편다 */
+const reach = (neck: Pt, target: Pt, bend: 1 | -1 = -1): readonly [Pt, Pt] => {
+  const d = Math.hypot(target[0] - neck[0], target[1] - neck[1])
+  const max = ARM * 2 - 0.4
+  return arm2(neck, d > max ? mid(neck, target, max / d) : target, bend)
 }
+/** 누운 몸통: 머리는 왼쪽, 다리는 오른쪽. curl만큼(도) 상체를 말아 올린다 */
+const supine = (curl: number, hip: Pt = [50, FLOOR_Y - 1]) => {
+  const neck = at(hip, 180 - curl, TORSO)
+  return { hip, neck, head: at(neck, 176 - curl * 1.3, HEAD) }
+}
+/** 몸 옆 바닥에 내려놓은 팔 */
+const armDown = (neck: Pt): readonly [Pt, Pt] => reach(neck, [neck[0] + ARM * 2 - 2, FLOOR_Y])
+/** 머리 뒤에 댄 손 */
+const armBehindHead = (neck: Pt, head: Pt, ang: number): readonly [Pt, Pt] => [at(neck, ang - 78, ARM * 0.8), head]
+const straightLeg = (hip: Pt, deg: number): readonly [Pt, Pt] => limb(hip, deg, THIGH, deg, SHIN)
+/** time을 period초 주기의 0~1로 */
+const cycle = (time: number, period: number) => (((time / period) % 1) + 1) % 1
+/** 좌우를 번갈아: 0 ↔ 1을 period초마다 오간다 */
+const swap = (time: number, period: number) => (1 - Math.cos((Math.PI * time) / period)) / 2
 
-/** @param swing -1(뒤쪽)~+1(앞쪽). 몸통을 돌리는 것은 옆에서 보면 손이 앞뒤로 오가는 것으로 보인다 */
+/**
+ * 러시안 트위스트 — 발을 바닥에 두고 뒤로 기대앉아 모은 손을 좌우로 돌린다.
+ * @param swing -1(뒤쪽)~+1(앞쪽). 몸통을 돌리는 것은 옆에서 보면 손이 앞뒤로 오가는 것으로 보인다
+ */
 function twist(swing: number): FigurePose {
-  const hip: Pt = [46, FLOOR_Y - 1]
+  const hip: Pt = [44, FLOOR_Y - 1]
   const neck = at(hip, 122, TORSO)
-  const leg = limb(hip, 38, THIGH, -18, SHIN)
-  const hand: Pt = [hip[0] + 5 + swing * 16, FLOOR_Y - 19]
-  const elbow = mid(neck, hand, 0.5)
-  const arm: readonly [Pt, Pt] = [[elbow[0], elbow[1] + 3], hand]
-  return { head: at(neck, 118, HEAD), neck, hip, arms: [arm, arm], legs: [leg, leg] }
+  const l = leg(hip, [70, FLOOR_Y], 1)
+  const a = reach(neck, [hip[0] + 9 + swing * 13, FLOOR_Y - 19])
+  return { head: at(neck, 112, HEAD), neck, hip, arms: [a, a], legs: [l, l] }
 }
 
-function birdDog(s: number): FigurePose {
-  const hip: Pt = [44, FLOOR_Y - THIGH - 1]
-  const neck = at(hip, 4, TORSO)
-  // 짚은 손은 어깨 바로 아래 바닥에
-  const palm: Pt = [neck[0], FLOOR_Y]
-  const support: readonly [Pt, Pt] = [mid(neck, palm), palm]
-  // 반대쪽 팔은 앞으로, 다리는 뒤로 길게
-  const a = lerp(-90, 6, s)
-  const out = limb(neck, a, ARM, a, ARM)
-  // 짚고 있을 때는 손바닥이 바닥에 — 뻗으면서 떨어진다
-  const hand = mid(palm, out[1], s)
-  const reach: readonly [Pt, Pt] = [mid(support[0], out[0], s), [hand[0], Math.min(FLOOR_Y, hand[1])]]
-  const knee = at(hip, -90, THIGH)
-  const kneel: readonly [Pt, Pt] = [knee, [knee[0] - SHIN, FLOOR_Y]]
-  const back = limb(hip, lerp(270, 182, s), THIGH, 180, SHIN)
-  return { head: at(neck, 24, HEAD), neck, hip, arms: [support, reach], legs: [kneel, back] }
+/** 싱글 레그 레이즈 — 상체를 든 채 두 다리를 세우고 한 다리씩 내렸다 올린다 */
+function singleLegRaise(time: number): FigurePose {
+  const { hip, neck, head } = supine(16)
+  const t = time / 2.4
+  const s = thereAndBack(cycle(t, 1))
+  const low = straightLeg(hip, lerp(88, 12, s)), up = straightLeg(hip, 88)
+  const a = armDown(neck)
+  return { head, neck, hip, arms: [a, a], legs: Math.floor(t) % 2 ? [up, low] : [low, up] }
+}
+
+/** 리버스 크런치 — 다리를 세우고 누워 엉덩이를 살짝 말아 올린다 */
+function reverseCrunch(s: number): FigurePose {
+  const neck: Pt = [24, FLOOR_Y - 1]
+  const up = lerp(0, 6, s)
+  const hip: Pt = [neck[0] + Math.sqrt(TORSO * TORSO - up * up), FLOOR_Y - 1 - up]
+  const a = lerp(84, 106, s)
+  const l = limb(hip, a, THIGH, a - 10, SHIN)
+  const arm: readonly [Pt, Pt] = [[neck[0] + ARM, neck[1]], [neck[0] + ARM * 2, neck[1]]]
+  return { head: at(neck, 176, HEAD), neck, hip, arms: [arm, arm], legs: [l, l] }
+}
+
+/** 인 앤 아웃 — 손을 엉덩이 뒤에 짚고 앉아 다리를 멀리 뻗었다(s=0) 당긴다(s=1) */
+function inOut(s: number): FigurePose {
+  const hip: Pt = [40, FLOOR_Y - 1]
+  const neck = at(hip, lerp(130, 118, s), TORSO)
+  const a = reach(neck, [22, FLOOR_Y])
+  const l = limb(hip, lerp(12, 70, s), THIGH, lerp(12, -35, s), SHIN)
+  return { head: at(neck, 100, HEAD), neck, hip, arms: [a, a], legs: [l, l] }
+}
+
+/** 헌드레드 — 상체를 들고 다리를 뻗은 채 팔을 짧게 위아래로 친다 */
+function hundred(time: number): FigurePose {
+  const { hip, neck, head } = supine(16)
+  const l = straightLeg(hip, 45)
+  const beat = -6 + 5 * Math.sin(time * 10)
+  const a = limb(neck, beat, ARM, beat, ARM)
+  return { head, neck, hip, arms: [a, a], legs: [l, l] }
+}
+
+/** 시저 — 한 다리는 세워 두 손으로 당기고 다른 다리는 낮게 뻗는다. d: 0~1 가까운 다리가 올라온 정도 */
+function scissor(d: number): FigurePose {
+  const { hip, neck, head } = supine(22)
+  const a0 = lerp(28, 88, d), a1 = lerp(28, 88, 1 - d)
+  const a = reach(neck, at(hip, Math.max(a0, a1), 28))
+  return { head, neck, hip, arms: [a, a], legs: [straightLeg(hip, a0), straightLeg(hip, a1)] }
+}
+
+/** 바이시클 크런치 — 손은 머리 뒤, 한 무릎을 당기고 다른 다리는 멀리 뻗는다. d: 가까운 무릎이 온 정도 */
+function bicycle(d: number): FigurePose {
+  const { hip, neck, head } = supine(18)
+  const one = (k: number) => limb(hip, lerp(22, 100, k), THIGH, lerp(22, 8, k), SHIN)
+  const a = armBehindHead(neck, head, 162)
+  return { head, neck, hip, arms: [a, a], legs: [one(d), one(1 - d)] }
+}
+
+/** 더블 레그 스트레치 — 다리를 안았다가(s=0) 팔은 머리 위로, 다리는 멀리 뻗는다(s=1) */
+function doubleLegStretch(s: number): FigurePose {
+  const { hip, neck, head } = supine(lerp(24, 18, s))
+  const l = limb(hip, lerp(105, 45, s), THIGH, lerp(-15, 45, s), SHIN)
+  const a = reach(neck, mid(mid(l[0], l[1], 0.15), at(neck, 125, ARM * 2), s))
+  return { head, neck, hip, arms: [a, a], legs: [l, l] }
+}
+
+/** 스트레이트 레그 펄스 — 다리를 세우고 상체를 짧게 열 번 튕긴 뒤 잠시 눕는다 */
+function straightLegPulse(time: number): FigurePose {
+  const t = cycle(time, 6) * 6
+  const curl = t < 4.5
+    ? 20 + 7 * (1 - Math.cos((2 * Math.PI * t) / 0.45)) / 2
+    : lerp(20, 2, Math.sin((Math.PI * (t - 4.5)) / 1.5))
+  const { hip, neck, head } = supine(curl)
+  const l = straightLeg(hip, 86)
+  const a = reach(neck, at(hip, 86, 34))
+  return { head, neck, hip, arms: [a, a], legs: [l, l] }
+}
+
+/** 업 앤 다운 플랭크 — 팔꿈치 플랭크(0)와 손을 짚은 플랭크(1)를 오간다. 두 팔은 차례로 움직인다 */
+function upDownPlank(near: number, far: number): FigurePose {
+  const foot: Pt = [12, FLOOR_Y]
+  const neck: Pt = [70, lerp(75.5, 64.5, (near + far) / 2)]
+  const hip = mid(foot, neck, (THIGH + SHIN) / (THIGH + SHIN + TORSO))
+  const knee = mid(foot, hip)
+  const arm = (s: number): readonly [Pt, Pt] => {
+    const [elbow, hand] = reach(neck, [lerp(82, 72, s), FLOOR_Y])
+    return [[elbow[0], Math.min(FLOOR_Y, elbow[1])], hand]
+  }
+  return { head: at(neck, 18, HEAD), neck, hip, arms: [arm(near), arm(far)], legs: [[knee, foot], [knee, foot]] }
 }
 
 /**
  * 지금 자세.
  * @param id    동작 id (prep.ts의 PrepStep.id). 모르는 id·휴식은 서 있는 자세
  * @param phase 횟수 운동의 한 번 안에서의 진행 0~1
- * @param count 지금까지 센 횟수 — 좌우를 번갈아 하는 동작(러시안 트위스트)이 방향을 정한다
- * @param time  흐른 시간(초) — 버티기·휴식의 숨쉬기
+ * @param count 지금까지 센 횟수 — 좌우를 번갈아 하는 동작(런지·마운틴 클라이머)이 방향을 정한다
+ * @param time  흐른 시간(초) — 버티기·휴식의 숨쉬기, 그리고 시간으로 하는 코어 동작의 움직임
  */
 export function figurePose(id: string | null, phase: number, count: number, time: number): FigurePose {
   const p = Math.max(0, Math.min(1, phase))
   const breath = Math.sin(time * 2.2) * 0.7
   switch (id) {
     case 'squat': return squat(thereAndBack(p))
-    case 'crunch': return crunch(thereAndBack(p))
-    case 'leg-raise': return legRaise(thereAndBack(p))
-    // 한 번 셀 때마다 반대쪽 끝에 닿는다
-    case 'twist': return twist(Math.cos(Math.PI * (count + p)))
-    case 'bird-dog': return birdDog(thereAndBack(p))
+    case 'wide-squat': return wideSquat(thereAndBack(p))
+    // 코어 — 시간으로 하는 동작이라 흐른 시간으로 움직인다
+    case 'single-leg-raise': return singleLegRaise(time)
+    case 'reverse-crunch': return reverseCrunch(thereAndBack(cycle(time, 2.6)))
+    case 'plank-toe-tap': { const s = thereAndBack(cycle(time, 1.6)); return Math.floor(time / 1.6) % 2 ? climber(0, s) : climber(s, 0) }
+    case 'cross-climber': { const s = thereAndBack(cycle(time, 1.4)); return Math.floor(time / 1.4) % 2 ? climber(0, s, 1) : climber(s, 0, 1) }
+    case 'twist': return twist(Math.cos((Math.PI * time) / 1.3))
+    case 'in-out': return inOut(thereAndBack(cycle(time, 2.4)))
+    case 'hundred': return hundred(time)
+    case 'crunch': return crunch(thereAndBack(cycle(time, 2.6)))
+    case 'core-climber': { const d = swap(time, 0.6); return climber(d, 1 - d, 1) }
     case 'plank': return plank(breath)
-    case 'side-plank-l': return sidePlank(breath)
-    case 'side-plank-r': return mirrorPose(sidePlank(breath))
+    case 'scissor': return scissor(smooth(Math.max(0, Math.min(1, 0.5 - 0.8 * Math.cos((Math.PI * time) / 1.5)))))
+    case 'bicycle-crunch': return bicycle(swap(time, 0.9))
+    case 'double-leg-stretch': return doubleLegStretch(thereAndBack(cycle(time, 3.2)))
+    case 'straight-leg-pulse': return straightLegPulse(time)
+    case 'up-down-plank': {
+      const rise = (t: number) => smooth(Math.max(0, Math.min(1, 0.5 - 1.2 * Math.cos((2 * Math.PI * t) / 3.2))))
+      return upDownPlank(rise(time), rise(time - 0.3))
+    }
     // 추가 운동
     case 'lunge': return lunge(thereAndBack(p), count)
     case 'glute-bridge': return gluteBridge(thereAndBack(p))
@@ -353,7 +445,7 @@ export function figurePose(id: string | null, phase: number, count: number, time
     case 'push-up': return pushUp(thereAndBack(p))
     case 'superman': return superman(thereAndBack(p))
     // 한 번 셀 때마다 다리가 바뀐다
-    case 'mountain-climber': return mountainClimber((1 + Math.cos(Math.PI * (count + p))) / 2)
+    case 'mountain-climber': { const d = (1 + Math.cos(Math.PI * (count + p))) / 2; return climber(d, 1 - d) }
     case 'jumping-jack': return jumpingJack((1 - Math.cos(2 * Math.PI * p)) / 2)
     case 'burpee': return burpee(p)
     case 'db-goblet-squat': return gobletSquat(thereAndBack(p))

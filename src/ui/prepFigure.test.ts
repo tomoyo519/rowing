@@ -4,11 +4,16 @@ import { figurePose, FLOOR_Y, footTip, ik, type FigurePose, type Pt } from './pr
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const points = (f: FigurePose): Pt[] => [f.head, f.neck, f.hip, ...f.arms.flat(), ...f.legs.flat()]
-const IDS = ['squat', ...coreRound(1, 1).flatMap(s => (s.kind === 'rest' ? [] : [s.id]))]
+const CORE_IDS = coreRound(1, 1).flatMap(s => (s.kind === 'rest' ? [] : [s.id]))
+const IDS = ['squat', 'wide-squat', ...CORE_IDS]
 
 describe('준비 운동 동작 그림', () => {
-  it('모든 동작(스쿼트 + 코어 한 라운드)에 그림이 있고, 어느 순간에도 상자 안·바닥 위에 있다', () => {
-    expect(IDS).toEqual(['squat', 'plank', 'crunch', 'leg-raise', 'twist', 'side-plank-l', 'side-plank-r', 'bird-dog'])
+  it('모든 동작(스쿼트·와이드 스쿼트 + 코어 한 라운드)에 그림이 있고, 어느 순간에도 상자 안·바닥 위에 있다', () => {
+    expect(IDS).toEqual([
+      'squat', 'wide-squat',
+      'single-leg-raise', 'reverse-crunch', 'plank-toe-tap', 'cross-climber', 'twist', 'in-out', 'hundred', 'crunch',
+      'core-climber', 'plank', 'scissor', 'bicycle-crunch', 'double-leg-stretch', 'straight-leg-pulse', 'up-down-plank',
+    ])
     const standing = JSON.stringify(figurePose(null, 0, 0, 0))
     for (const id of IDS) {
       let moved = false
@@ -64,25 +69,57 @@ describe('준비 운동 동작 그림', () => {
       const f = figurePose(id, i / 10, 1, 0)
       for (const [k, a] of f.legs) expect(footTip(k, a, f.facing ?? 1)[1], id).toBeLessThanOrEqual(FLOOR_Y)
     }
-    expect(figurePose('side-plank-r', 0, 0, 0).facing).toBe(-1)
   })
 
-  it('러시안 트위스트는 셀 때마다 반대쪽으로 간다', () => {
-    const hand = (count: number) => figurePose('twist', 0, count, 0).arms[0][1][0]
-    expect(hand(0)).toBeGreaterThan(hand(1))
-    expect(hand(2)).toBeCloseTo(hand(0), 6)
-    // 이어지는 동작이다: 한 번의 끝과 다음 번의 처음이 같다
-    expect(figurePose('twist', 1, 4, 0).arms[0][1][0]).toBeCloseTo(figurePose('twist', 0, 5, 0).arms[0][1][0], 6)
-  })
-
-  it('사이드 플랭크는 좌우가 거울상이고, 버티기는 숨만 쉰다', () => {
-    const l = figurePose('side-plank-l', 0, 0, 1)
-    const r = figurePose('side-plank-r', 0, 0, 1)
-    expect(r.neck[0]).toBeCloseTo(100 - l.neck[0], 6)
-    expect(r.neck[1]).toBeCloseTo(l.neck[1], 6)
+  it('코어는 시간으로 하는 동작이라 흐른 시간으로 움직인다 — 횟수·박자와는 상관없다', () => {
+    for (const id of CORE_IDS) {
+      expect(figurePose(id, 0.7, 5, 1.1), id).toEqual(figurePose(id, 0, 0, 1.1))
+      if (id !== 'plank') expect(JSON.stringify(figurePose(id, 0, 0, 0.5)), id).not.toBe(JSON.stringify(figurePose(id, 0, 0, 1.1)))
+    }
+    // 플랭크는 숨만 쉰다
     const a = figurePose('plank', 0, 0, 0), b = figurePose('plank', 0, 0, 0.7)
     expect(Math.abs(a.neck[1] - b.neck[1])).toBeLessThan(1.5)
     expect(a.legs[0][1]).toEqual(b.legs[0][1])
+  })
+
+  it('코어: 팔다리·몸통 길이가 늘지 않는다', () => {
+    // 팔꿈치 플랭크는 예전 그림 그대로다 (어깨를 높이 그린다)
+    for (const id of CORE_IDS.filter(x => x !== 'plank')) for (let i = 0; i <= 80; i++) {
+      const f = figurePose(id, 0, 0, i * 0.1)
+      for (const [knee, ankle] of f.legs) {
+        expect(dist(f.hip, knee), id).toBeLessThanOrEqual(20.01)
+        expect(dist(knee, ankle), id).toBeLessThanOrEqual(20.01)
+      }
+      for (const [elbow, hand] of f.arms) {
+        expect(dist(f.neck, elbow), id).toBeLessThanOrEqual(12.01)
+        expect(dist(elbow, hand), id).toBeLessThanOrEqual(12.01)
+      }
+      expect(dist(f.neck, f.hip), id).toBeLessThanOrEqual(26.01)
+    }
+  })
+
+  it('코어: 좌우를 번갈아 하고, 누워서 하는 동작은 엉덩이가 바닥에 있다', () => {
+    // 러시안 트위스트: 손이 앞뒤로 오간다
+    expect(figurePose('twist', 0, 0, 0).arms[0][1][0]).toBeGreaterThan(figurePose('twist', 0, 0, 1.3).arms[0][1][0] + 10)
+    // 싱글 레그 레이즈·플랭크 토 탭: 한 번은 가까운 다리, 다음은 먼 다리
+    const raiseA = figurePose('single-leg-raise', 0, 0, 1.3), raiseB = figurePose('single-leg-raise', 0, 0, 1.3 + 2.4)
+    expect(raiseA.legs[0][1][1]).toBeGreaterThan(raiseA.legs[1][1][1] + 15)
+    expect(raiseB.legs[1][1][1]).toBeGreaterThan(raiseB.legs[0][1][1] + 15)
+    const tapA = figurePose('plank-toe-tap', 0, 0, 0.9), tapB = figurePose('plank-toe-tap', 0, 0, 0.9 + 1.6)
+    expect(tapA.legs[0][1][0]).toBeGreaterThan(tapA.legs[1][1][0] + 15)
+    expect(tapB.legs[1][1][0]).toBeGreaterThan(tapB.legs[0][1][0] + 15)
+    // 시저·바이시클: 두 다리가 서로 반대로
+    for (const id of ['scissor', 'bicycle-crunch', 'core-climber']) {
+      const f = figurePose(id, 0, 0, 0)
+      expect(dist(f.legs[0][1], f.legs[1][1]), id).toBeGreaterThan(15)
+    }
+    for (const id of ['single-leg-raise', 'hundred', 'crunch', 'scissor', 'bicycle-crunch', 'double-leg-stretch', 'straight-leg-pulse']) {
+      for (let i = 0; i <= 40; i++) expect(figurePose(id, 0, 0, i * 0.2).hip[1], id).toBeCloseTo(FLOOR_Y - 1, 6)
+    }
+    // 업 앤 다운 플랭크: 어깨가 오르내리고 손발은 바닥에
+    const ys = Array.from({ length: 33 }, (_, i) => figurePose('up-down-plank', 0, 0, i * 0.1))
+    expect(Math.max(...ys.map(f => f.neck[1])) - Math.min(...ys.map(f => f.neck[1]))).toBeGreaterThan(8)
+    for (const f of ys) { expect(f.arms[0][1][1]).toBe(FLOOR_Y); expect(f.legs[0][1][1]).toBe(FLOOR_Y) }
   })
 
   it('추가 운동(하체·상체·전신·아령)의 모든 동작에 그림이 있고, 상자 안·바닥 위에 있다', () => {
