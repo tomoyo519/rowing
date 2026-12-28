@@ -407,7 +407,8 @@
   }
   .pg-step:active { background: rgba(255,255,255,.24); transform: scale(.95); }
   .pg-step:disabled { opacity: .35; }
-  .pg-row { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
+  /* 눈금 글자(.pg-scale)는 막대와 같은 칸에 둔다 — 왼쪽 숫자가 세 자리로 넓어져도 막대와 글자가 어긋나지 않는다 */
+  .pg-row { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 12px; }
   .pg-delta { display: flex; align-items: baseline; gap: 3px; min-width: 86px; }
   .pg-delta b { font-size: 30px; font-weight: 800; line-height: 1; color: var(--pg-color); }
   .pg-delta i { font-style: normal; font-size: 12px; color: var(--ink-3); }
@@ -421,7 +422,12 @@
     transition: left .22s ease-out, right .22s ease-out, background .3s;
   }
   .pg-marker { position: absolute; top: -5px; bottom: -5px; left: 50%; width: 2px; margin-left: -1px; background: #fff; border-radius: 1px; box-shadow: 0 0 0 2px var(--hud-ring); }
-  .pg-scale { display: flex; justify-content: space-between; margin-top: 4px; font-size: 9.5px; color: var(--ink-3); padding-left: 98px; }
+  .pg-scale { grid-column: 2; position: relative; height: 12px; margin-top: 4px; font-size: 9.5px; line-height: 12px; color: var(--ink-3); }
+  .pg-scale span { position: absolute; top: 0; white-space: nowrap; transform: translateX(-50%); }
+  .pg-scale .start { left: 0; transform: none; }
+  .pg-scale .end { right: 0; transform: none; }
+  /* 막대가 짧아 글자가 겹치면 안쪽 둘('30초'·'10초')을 숨긴다 — raceHud.ts가 재서 붙인다 */
+  .pg-scale.tight .mid { visibility: hidden; }
   .pg-msg { margin-top: 6px; display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 700; }
   .pg-msg span { color: var(--ink-2); font-weight: 600; }
 
@@ -1504,8 +1510,9 @@
             <div class="pg-row">
               <div class="pg-delta"><b class="num" id="pg-delta-n">—</b><i>s</i><span id="pg-word"></span></div>
               <div class="pg-track" id="pg-track"><i class="pg-zone"></i><i class="pg-fill" id="pg-fill"></i><i class="pg-marker"></i></div>
+              <!-- 눈금 아래 글자 — raceHud.ts가 채운다 (자리는 paceGauge.ts) -->
+              <div class="pg-scale num" id="pg-scale" aria-hidden="true"></div>
             </div>
-            <div class="pg-scale num" aria-hidden="true"><span>−25s</span><span>목표</span><span>+15s</span></div>
             <div class="pg-msg" aria-live="polite" aria-atomic="true"><b id="pg-msg-main">페이스 보트를 따라가세요</b><span id="pg-msg-sub"></span></div>
           </div>
         </div>

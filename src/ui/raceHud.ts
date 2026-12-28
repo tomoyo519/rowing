@@ -5,7 +5,7 @@ import {
 } from '../game/coursePath'
 import { gameModeById, RIVAL_PASS_MARGIN, SHARK_BITE_REACH, type GameModeId } from '../game/modes'
 import {
-  paceGaugeBar, paceGaugeState, paceGaugeTicks, paceGaugeTolerance, type PaceGaugeState,
+  paceGaugeBar, paceGaugeLabels, paceGaugeState, paceGaugeTicks, paceGaugeTolerance, type PaceGaugeState,
 } from '../game/paceGauge'
 import { formatClock, formatSplitShort } from '../game/physics'
 import { profileStripSvg, type StripMarker } from './charts'
@@ -37,6 +37,8 @@ const MINI_RING = '#0f1a24'
  */
 const PACE_SYNC_OFFER_AFTER_SEC = 45
 const PACE_SYNC_OFFER_GAP_M = 60
+/** 게이지 눈금 글자 사이가 이보다 좁아지면(px) 안쪽 글자를 숨긴다 */
+const GAUGE_LABEL_MIN_GAP = 4
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -89,7 +91,7 @@ export class RaceHud {
     this.buildGaugeTicks()
   }
 
-  /** 눈금은 한 번만 만든다 — 5초마다 가는 선 */
+  /** 눈금과 그 아래 글자는 한 번만 만든다 — 자리는 paceGauge.ts가 정한다 (바깥으로 갈수록 촘촘한 눈금) */
   private buildGaugeTicks() {
     const track = $('pg-track')
     for (const tick of track.querySelectorAll('.pg-tick')) tick.remove()
@@ -97,14 +99,38 @@ export class RaceHud {
     for (const t of paceGaugeTicks()) {
       const i = document.createElement('i')
       i.className = 'pg-tick'
-      i.style.left = `${t.pct}%`
+      i.style.left = `${t.pct.toFixed(2)}%`
       fragment.append(i)
     }
     track.prepend(fragment)
+    const scale = $('pg-scale')
+    scale.textContent = ''
+    for (const label of paceGaugeLabels()) {
+      const span = document.createElement('span')
+      span.className = label.place
+      span.textContent = label.text
+      if (label.place === 'mid' || label.place === 'center') span.style.left = `${label.pct.toFixed(2)}%`
+      scale.append(span)
+    }
     const tol = paceGaugeTolerance()
     const gauge = $('pace-gauge')
     gauge.style.setProperty('--pg-tl', `${tol.left.toFixed(2)}%`)
     gauge.style.setProperty('--pg-tr', `${tol.right.toFixed(2)}%`)
+    // 막대 길이는 화면 크기뿐 아니라 왼쪽 숫자의 자릿수로도 바뀐다. 바뀔 때마다 글자가 들어가는지 다시 본다.
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.fitGaugeLabels()).observe(scale)
+  }
+
+  /**
+   * 막대가 짧으면(휴대폰에서는 100px 안팎) '30초'·'10초'가 양 끝 글자와 겹친다. 그때는 안쪽 둘을 숨기고
+   * 양 끝과 '목표'만 남긴다. 숨긴 글자도 자리는 그대로라, 숨겼는지와 상관없이 같은 판단이 나온다(깜빡이지 않는다).
+   */
+  private fitGaugeLabels() {
+    const scale = $('pg-scale')
+    const boxes = [...scale.children].map(label => label.getBoundingClientRect())
+    // 레이스 화면이 아직 안 보이면 크기가 0이다 — 보일 때 다시 불린다
+    if (boxes.length < 2 || scale.getBoundingClientRect().width <= 0) return
+    const tight = boxes.some((box, i) => i > 0 && box.left - boxes[i - 1]!.right < GAUGE_LABEL_MIN_GAP)
+    scale.classList.toggle('tight', tight)
   }
 
   /** 레이스 시작 — 코스 띠를 그리고 캐시를 비운다 */
@@ -313,7 +339,8 @@ export class RaceHud {
       if (entering) { void gauge.offsetWidth; gauge.classList.add('enter') }
     }
     this.setText('pg-target', formatSplitShort(m.targetSplit))
-    const whole = isFinite(g.delta) ? Math.min(99, Math.round(Math.abs(g.delta))) : 0
+    // 막대가 2분 느림까지 움직이므로 숫자도 99에서 멈추지 않는다 — 멈추면 막대만 움직이고 숫자는 그대로다
+    const whole = isFinite(g.delta) ? Math.round(Math.abs(g.delta)) : 0
     this.setText('pg-delta-n', g.state === 'idle' ? '—' : `${g.delta > 0 ? '+' : '−'}${whole}`)
     this.setText('pg-word', g.state === 'behind' ? '느림' : g.state === 'ahead' ? '빠름' : g.state === 'ok' ? '유지' : '')
     const gap = Math.round(m.gap)
