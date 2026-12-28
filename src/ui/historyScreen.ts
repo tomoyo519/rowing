@@ -23,7 +23,7 @@ export function renderHistory(onBack: () => void, entering = true) {
   tot.innerHTML = [
     ['세션', `${t.sessions}`],
     ['총 거리', `${(t.distance / 1000).toFixed(1)}<span>km</span>`],
-    ['총 시간', `${Math.round(t.seconds / 3600)}<span>h</span>`],
+    ['총 시간', `${(t.seconds / 3600).toFixed(1)}<span>h</span>`],
     ['총 스트로크', `${t.strokes.toLocaleString('ko-KR')}`],
   ].map(([k, v]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')
 

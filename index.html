@@ -891,7 +891,8 @@
   .sum-journal .ttl .link-btn { color: var(--accent-2); padding: 0; }
 
   /* ── 기록 ── */
-  #screen-history .pad { overflow-y: auto; -webkit-overflow-scrolling: touch; max-width: 760px; margin: 0 auto; width: 100%; }
+  /* 한글은 낱말 중간에서 줄이 바뀌지 않게 (띄어쓰기에서만) */
+  #screen-history .pad { overflow-y: auto; -webkit-overflow-scrolling: touch; max-width: 760px; margin: 0 auto; width: 100%; word-break: keep-all; }
   .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin-bottom: 26px; }
   .tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 13px 14px 12px; text-align: left; }
   .tile .k { font-size: 11px; color: var(--muted); margin-bottom: 5px; letter-spacing: 0; }
@@ -902,7 +903,7 @@
 
   /* 성장 블록 (src/ui/growthPanel.ts) — 과거의 나와 지금의 나.
      색은 하나(청록)의 두 단계다: 과거는 옅게(--gr-past), 지금은 짙게(--accent-2). 기록 하나하나는 회색 점, 최고는 금색 마름모 */
-  .gr { --gr-past: rgba(53,194,165,.55); display: grid; gap: 12px; margin-bottom: 30px; word-break: keep-all; }
+  .gr { --gr-past: rgba(53,194,165,.55); display: grid; gap: 12px; margin-bottom: 30px; }
   .gr-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; }
   .gr-pick { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); min-width: 0; }
   .gr-pick select {
@@ -968,7 +969,8 @@
   .hrow-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
   .hrow .nm { font-size: 15px; font-weight: 700; }
   .hrow .when { font-size: 11.5px; color: var(--muted); flex: none; }
-  .hrow .sub { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 9px; font-size: 12.5px; color: var(--muted); }
+  /* 공통 .sub의 아래 여백(26px)을 지운다 — 행 안에서는 행의 안쪽 여백이 간격을 정한다 */
+  .hrow .sub { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 9px 0 0; font-size: 12.5px; color: var(--muted); }
   .hrow .sub b { color: var(--text); font-family: var(--num); font-variant-numeric: tabular-nums; font-weight: 600; font-size: 14px; }
   .hrow .pb { color: var(--gold); font-size: 11px; font-weight: 700; margin-left: 6px; }
   .hrow .mode-tag { font-size: 11px; color: var(--muted); font-weight: 600; margin-left: 6px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,.06); }
@@ -1004,6 +1006,8 @@
   .htable table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
   .htable th { text-align: left; font-weight: 600; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--line); }
   .htable td { padding: 3px 6px; border-bottom: 1px solid rgba(255,255,255,.04); color: var(--text); }
+  /* 좁은 폰(360px 이하)에서는 지난번 칸까지 다섯 칸인 표가 기록 행 밖으로 나간다 — 칸 사이를 좁힌다 */
+  @media (max-width: 360px) { #screen-history .htable th, #screen-history .htable td { padding-left: 3px; padding-right: 3px; } }
   .hcurve-cap { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 6px; }
   .hrow-actions { margin-top: 13px; }
   .link-btn { font-size: 12.5px; color: #ff8b73; padding: 6px 0; }
