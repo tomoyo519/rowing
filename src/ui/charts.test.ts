@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { COURSES, courseById } from '../game/courses'
 import { profileSections } from '../game/profile'
 import {
-  buildSplitChart, buildTrendChart, deltaChipHtml, niceDistanceDomain, niceSplitDomain, profileStripSvg, signedSeconds, sparklineSvg,
+  buildSplitChart, buildTrendChart, deltaChipHtml, niceDistanceDomain, niceSplitDomain, profileStripSvg, signedSeconds, sparklineSvg, timeTickLabels,
 } from './charts'
 import type { CourseTrend } from '../game/progress'
 
@@ -156,6 +156,76 @@ describe('스플릿 축 눈금 — 범위가 넓어도 글자가 겹치지 않�
     expect(yLabels).toBeLessThanOrEqual(9)
     const gap = (140 - 14 - 24) / ((m.hi - m.lo) / m.step)
     expect(gap * (((m.hi - m.lo) / m.step) > 7 ? 2 : 1)).toBeGreaterThanOrEqual(12)   // 글자 사이 12px 이상
+  })
+})
+
+describe('시간 축 눈금 — 좁아도 글자가 겹치지 않는다', () => {
+  /** 가로축(맨 아랫줄)에 적힌 시간 글자를 왼쪽부터 — 글자와 그 글자가 차지하는 자리(px) */
+  const timeLabels = (html: string, H = 140) => {
+    const CHAR = 5.7   // 눈금 글자 한 자의 폭 (재 보면 '30:00' 다섯 자가 28.3px)
+    return [...html.matchAll(/<text class="htick num" x="([\d.]+)" y="(\d+)" text-anchor="(start|middle|end)">([^<]+)</g)]
+      .filter(m => Number(m[2]) === H - 7)
+      .map(m => {
+        const x = Number(m[1]), w = m[4]!.length * CHAR
+        const l = m[3] === 'start' ? x : m[3] === 'end' ? x - w : x - w / 2
+        return { text: m[4]!, l, r: l + w }
+      })
+      .sort((a, b) => a.l - b.l)
+  }
+  const chartOf = (minutes: number, width: number, durationSec = minutes * 60) => buildSplitChart({
+    id: 't', curve: Array.from({ length: minutes + 1 }, (_, k) => ({ t: k * 60, split: 136 + Math.sin(k / 4) * 6 })),
+    baseSplit: 135, course: steady, durationSec, width,
+  })!
+
+  it('넓으면 시간 눈금마다 글자를 적는다', () => {
+    expect(timeLabels(chartOf(30, 668).html).map(l => l.text)).toEqual(['0:00', '05:00', '10:00', '15:00', '20:00', '25:00', '30:00'])
+    expect(timeLabels(chartOf(20, 283).html).map(l => l.text)).toEqual(['0:00', '05:00', '10:00', '15:00', '20:00'])
+  })
+
+  it('좁으면 시간 글자를 솎는다 — 처음과 끝은 남기고, 끝까지 같은 간격으로', () => {
+    // 폰(390px)에서 펼친 기록의 그래프 폭이 298px이다
+    expect(timeLabels(chartOf(30, 298).html).map(l => l.text)).toEqual(['0:00', '10:00', '20:00', '30:00'])
+    expect(timeLabels(chartOf(40, 298).html).map(l => l.text)).toEqual(['0:00', '10:00', '20:00', '30:00', '40:00'])
+    // 더 좁으면(320px 화면 → 228px) 40분은 20분마다 — 15분마다 적으면 끝(40:00)에서 간격이 깨진다
+    expect(timeLabels(chartOf(30, 228).html).map(l => l.text)).toEqual(['0:00', '10:00', '20:00', '30:00'])
+    expect(timeLabels(chartOf(40, 228).html).map(l => l.text)).toEqual(['0:00', '20:00', '40:00'])
+    expect(timeLabels(chartOf(20, 228).html).map(l => l.text)).toEqual(['0:00', '10:00', '20:00'])
+  })
+
+  it('글자를 솎아도 눈금 선은 다 긋는다', () => {
+    for (const width of [228, 298, 668]) {
+      expect((chartOf(30, width).html.match(/class="hgrid v"/g) ?? []).length).toBe(5)
+    }
+  })
+
+  it('끝 글자에 붙는 눈금은 글자를 적지 않는다 (30분 코스에 7분 더 탄 기록의 35:00)', () => {
+    // 넓은 화면에서도 35:00과 37:00은 겹친다
+    expect(timeLabels(chartOf(37, 668, 1800).html).map(l => l.text)).toEqual(['0:00', '05:00', '10:00', '15:00', '20:00', '25:00', '30:00', '37:00'])
+    // 딱 나뉘지 않으면 솎은 간격대로 적고 끝만 따로 적는다
+    expect(timeLabels(chartOf(37, 298, 1800).html).map(l => l.text)).toEqual(['0:00', '10:00', '20:00', '37:00'])
+    // 50분(10분 눈금 다섯 칸)은 나눌 수가 없다 — 가운데 글자를 다 지우지 않고 20분마다 적는다
+    expect(timeLabels(chartOf(50, 298, 2400).html).map(l => l.text)).toEqual(['0:00', '20:00', '50:00'])
+  })
+
+  it('어떤 폭·길이에서도 시간 글자가 서로 8px 넘게 떨어진다', () => {
+    for (let width = 200; width <= 760; width += 7) {
+      for (const minutes of [12, 20, 25, 30, 33, 37, 40, 45, 50, 60]) {
+        const labels = timeLabels(chartOf(minutes, width, Math.min(minutes, 40) * 60).html)
+        expect(labels[0]!.text).toBe('0:00')
+        expect(labels[labels.length - 1]!.text).toBe(`${minutes}:00`)
+        for (let i = 1; i < labels.length; i++) {
+          expect(labels[i]!.l - labels[i - 1]!.r, `${minutes}분 · 폭 ${width} · ${labels[i - 1]!.text}–${labels[i]!.text}`).toBeGreaterThan(8)
+        }
+      }
+    }
+  })
+
+  it('시간 글자를 적을 눈금: 눈금이 없거나 폭이 없으면 비어 있다', () => {
+    expect(timeTickLabels(240, 300, 500)).toEqual([])
+    expect(timeTickLabels(1800, 300, 0)).toEqual([])
+    expect(timeTickLabels(1800, 300, 604)).toEqual([300, 600, 900, 1200, 1500])
+    expect(timeTickLabels(1800, 300, 234)).toEqual([600, 1200])
+    expect(timeTickLabels(2400, 300, 164)).toEqual([1200])
   })
 })
 

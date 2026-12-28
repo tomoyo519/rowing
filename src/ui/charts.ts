@@ -180,6 +180,33 @@ export function niceSplitDomain(lo: number, hi: number): { lo: number; hi: numbe
   return { lo, hi, step: hi - lo }   // 닿지 않는다 — 위 반복문이 마지막 후보에서 늘 돌려준다
 }
 
+/** 가로축 글자 하나의 폭 (px) — '30:00' 다섯 글자를 눈금 글자 크기(10px)로 적은 폭. 재 보면 28.3px이다 */
+const X_LABEL_WIDTH = 28
+/** 가로축 글자 하나가 차지하는 칸 (px) — 글자 폭에 틈 10px. 이보다 촘촘하면 글자가 서로 붙는다. 시간 눈금과 추이 차트의 날짜가 같이 쓴다 */
+const X_LABEL_SLOT = 38
+
+/**
+ * 시간 축에서 글자를 적을 눈금 (초). 눈금 선은 다 긋고 글자만 솎는다 — 좁은 화면에서 '25:00'과 '30:00'이 겹치지 않게.
+ * 처음(0:00)과 끝(전체 시간)은 늘 적으므로 그 사이의 눈금만 고른다.
+ * 좁으면 몇 눈금마다 하나씩 적는데, 전체가 눈금으로 딱 나뉘면 끝까지 같은 간격이 되는 수를 고른다 (30분에 10분마다, 40분에 20분마다).
+ * 끝 글자에 너무 가까운 눈금(37분 기록의 35:00)은 글자를 적지 않는다.
+ */
+export function timeTickLabels(tMax: number, step: number, plotWidth: number): number[] {
+  const ticks: number[] = []
+  for (let t = step; t < tMax - 1; t += step) ticks.push(t)
+  if (!ticks.length || !(plotWidth > 0)) return []
+  const px = (t: number) => (t / tMax) * plotWidth
+  // 처음과 끝 글자는 눈금에 가운데를 맞추지 않고 그림 안쪽으로 붙여 적는다 — 옆 눈금은 한 칸에 글자 반 폭을 더한 만큼 떨어져야 한다
+  const need = X_LABEL_SLOT + X_LABEL_WIDTH / 2
+  const least = Math.max(1, Math.ceil(need / px(step) - 1e-9))
+  const whole = tMax / step
+  let every = least
+  if (Number.isInteger(whole)) {
+    for (let d = least; d < whole; d++) if (whole % d === 0) { every = d; break }
+  }
+  return ticks.filter((t, i) => (i + 1) % every === 0 && plotWidth - px(t) >= need)
+}
+
 /**
  * 스플릿 추이 차트 모델. y는 뒤집는다 — 스플릿이 작을수록 빠르므로 위가 빠른 쪽.
  * 목표선을 알면 그보다 빠른 구간은 초록, 느린 구간은 빨강으로 사이를 옅게 칠한다(목표 대비 = 상태 색).
@@ -238,10 +265,12 @@ export function buildSplitChart(o: SplitChartOptions): SplitChartModel | null {
     }
   }
   const minuteStep = tMax > 2400 ? 600 : 300
+  // 눈금 선은 다 긋고, 글자는 겹치지 않는 눈금에만 적는다
+  const labeled = new Set(timeTickLabels(tMax, minuteStep, W - plot.l - plot.r))
   for (let t = minuteStep; t < tMax - 1; t += minuteStep) {
     const xx = f1(x(t))
     grid.push(`<line class="hgrid v" x1="${xx}" x2="${xx}" y1="${plot.t}" y2="${H - plot.b}"/>`)
-    grid.push(`<text class="htick num" x="${xx}" y="${H - 7}" text-anchor="middle">${formatClock(t)}</text>`)
+    if (labeled.has(t)) grid.push(`<text class="htick num" x="${xx}" y="${H - 7}" text-anchor="middle">${formatClock(t)}</text>`)
   }
   grid.push(`<text class="htick num" x="${plot.l}" y="${H - 7}" text-anchor="start">0:00</text>`)
   grid.push(`<text class="htick num" x="${W - plot.r}" y="${H - 7}" text-anchor="end">${formatClock(tMax)}</text>`)
@@ -392,7 +421,7 @@ export function buildTrendChart(trend: CourseTrend, width: number, height = 132)
     grid.push(`<text class="htick num" x="${plot.l - 8}" y="${f1(y(v) + 3.5)}" text-anchor="end">${kmText(v, digits)}</text>`)
   }
   // 날짜는 칸이 넉넉할 때만 다 적고, 좁으면 처음과 오늘만
-  const allDates = band >= 38
+  const allDates = band >= X_LABEL_SLOT
   const dates = points.map((p, i) => (p.today || allDates || i === 0)
     ? `<text class="htick num${p.today ? ' today' : ''}" x="${f1(p.x)}" y="${H - 7}" text-anchor="middle">${p.today ? '오늘' : shortDate(p.date)}</text>`
     : '').join('')
