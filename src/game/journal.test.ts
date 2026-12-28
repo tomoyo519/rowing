@@ -163,7 +163,7 @@ describe('하루 모아 보기', () => {
     const v = dayView('2026-12-22', history, prepLog, journal)
     expect(v.sessions.map(r => r.at)).toEqual(['2026-12-21T16:30:00.000Z', '2026-12-22T01:00:00.000Z', '2026-12-22T11:00:00.000Z'])
     expect(v.preps).toHaveLength(1)
-    expect(v.totals).toEqual({ sessions: 3, rowMeters: 13300, rowSeconds: 3900, squats: 200, coreReps: 85, holdSeconds: 100 })
+    expect(v.totals).toEqual({ sessions: 3, rowMeters: 13300, rowSeconds: 3900, squats: 200, coreReps: 85, extraReps: 0, holdSeconds: 100 })
     expect(v.day.note).toBe('오늘은 가벼웠다')
     expect(v.active).toBe(true)
     expect(totalsLine(v.totals)).toBe('로잉 3회 · 13.30 km · 65분 · 스쿼트 200개 · 코어 85회 · 버티기 2분')

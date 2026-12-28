@@ -34,7 +34,7 @@ import { COLORS_PLAYER } from './three/rig'
 import { LogUplink } from './diag/uplink'
 import { apiUrl, isLegacyHost, CANONICAL_ORIGIN } from './apiBase'
 import {
-  CORE_CHOICES, SQUAT_CHOICES, buildPrepSteps, hasPrep, loadPrepPlan, loadPrepTempos, prepEstimateSec, prepLabel, savePrepPlan,
+  CORE_CHOICES, EXTRA_BLOCKS, SQUAT_CHOICES, buildPrepSteps, hasPrep, loadPrepPlan, loadPrepTempos, prepEstimateSec, prepLabel, savePrepPlan,
   type PrepPlan, type PrepSummary,
 } from './game/prep'
 import { PrepScreen } from './ui/prepScreen'
@@ -615,6 +615,15 @@ function renderPrepPick() {
     chip(n === 0 ? '없음' : `${n}개`, prepPlan.squats === n, () => { prepPlan = { ...prepPlan, squats: n } })))
   $('prep-core').replaceChildren(...CORE_CHOICES.map(c =>
     chip(c.label, prepPlan.core === c.id, () => { prepPlan = { ...prepPlan, core: c.id } })))
+  // 추가 운동은 여러 개를 함께 고를 수 있다 — 다시 누르면 빠진다
+  const extras = prepPlan.extras ?? []
+  $('prep-extras').replaceChildren(...EXTRA_BLOCKS.map(b => {
+    const el = chip(b.label, extras.includes(b.id), () => {
+      prepPlan = { ...prepPlan, extras: extras.includes(b.id) ? extras.filter(x => x !== b.id) : [...extras, b.id] }
+    })
+    el.title = b.hint
+    return el
+  }))
   const on = hasPrep(prepPlan)
   if (on) {
     const steps = buildPrepSteps(prepPlan)
@@ -622,7 +631,7 @@ function renderPrepPick() {
     const minutes = Math.max(1, Math.round(prepEstimateSec(steps, s => tempos[s.id] ?? s.tempo) / 60))
     $('prep-hint').textContent = `${prepLabel(prepPlan)} · 약 ${minutes}분. 시작을 누르면 운동 안내가 먼저 나오고, 끝나면 로잉으로 넘어갑니다. 횟수는 박자에 맞춰 자동으로 셉니다.`
   } else {
-    $('prep-hint').textContent = '고르면 로잉 전에 스쿼트·코어 안내가 먼저 나옵니다. 스쿼트는 50개씩 세트로 나눠 셉니다.'
+    $('prep-hint').textContent = '고르면 로잉 전에 운동 안내가 먼저 나옵니다. 스쿼트는 50개씩 세트로 나눠 세고, 추가 운동(하체·상체·전신·아령)은 여러 개를 함께 고를 수 있습니다.'
   }
   $('btn-start').textContent = on ? '운동 후 로잉 시작' : '시작'
 }

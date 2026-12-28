@@ -790,10 +790,12 @@
   .prep-fig .floor { stroke: rgba(255,255,255,.16); stroke-width: 1; }
   /* 사람 모양: 살·티셔츠·반바지·운동화. 뒤쪽 팔다리(.is-far)는 어둡게 */
   .prep-fig .shadow { fill: rgba(0,0,0,.38); }
+  .prep-fig .wall { stroke: rgba(255,255,255,.22); stroke-width: 1.6; }
   .prep-fig .p-skin { stroke: #f0c4a0; } .prep-fig .p-skin.is-far { stroke: #b98d6e; }
   .prep-fig .p-shirt { stroke: var(--accent-2); } .prep-fig .p-shirt.is-far { stroke: #23806e; }
   .prep-fig .p-shorts { stroke: #33486b; } .prep-fig .p-shorts.is-far { stroke: #22324d; }
   .prep-fig .p-shoe { stroke: #f4f7fa; } .prep-fig .p-shoe.is-far { stroke: #9fb0c0; }
+  .prep-fig .p-bell { stroke: #c9d3dd; stroke-width: 2.6; } .prep-fig .p-bell.is-far { stroke: #77879a; }
   .prep-fig .p-hair-fill { fill: #3a2a22; } .prep-fig .p-skin-fill { fill: #f0c4a0; } .prep-fig .p-eye { fill: #2a1d18; }
   .prep-run[data-kind="rest"] .prep-fig { opacity: .45; }
   .prep-run.paused .prep-fig { opacity: .45; }
@@ -1263,6 +1265,7 @@
     <div class="prep-pick" id="prep-pick">
       <div class="prep-row"><span>스쿼트</span><div class="prep-chips" id="prep-squats" role="group" aria-label="스쿼트 개수"></div></div>
       <div class="prep-row"><span>코어</span><div class="prep-chips" id="prep-core" role="group" aria-label="코어 운동"></div></div>
+      <div class="prep-row"><span>추가 운동</span><div class="prep-chips" id="prep-extras" role="group" aria-label="추가 운동 (여러 개 선택)"></div></div>
       <p class="tier-hint prep-hint" id="prep-hint"></p>
     </div>
 

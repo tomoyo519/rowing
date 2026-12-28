@@ -163,6 +163,8 @@ export interface DayTotals {
   rowSeconds: number
   squats: number
   coreReps: number
+  /** 추가 운동(하체·상체·전신·아령) 횟수 */
+  extraReps: number
   holdSeconds: number
 }
 
@@ -190,6 +192,7 @@ export function dayView(dateKey: string, history: readonly SessionRecord[], prep
       rowSeconds: sessions.reduce((a, r) => a + totalSeconds(r), 0),
       squats: preps.reduce((a, p) => a + (p.squats || 0), 0),
       coreReps: preps.reduce((a, p) => a + (p.coreReps || 0), 0),
+      extraReps: preps.reduce((a, p) => a + (p.extraReps || 0), 0),
       holdSeconds: preps.reduce((a, p) => a + (p.holdSeconds || 0), 0),
     },
     active: sessions.length > 0 || preps.length > 0 || day.extras.length > 0,
@@ -204,6 +207,7 @@ export function totalsLine(t: DayTotals): string {
   }
   if (t.squats > 0) parts.push(`스쿼트 ${t.squats.toLocaleString('ko-KR')}개`)
   if (t.coreReps > 0) parts.push(`코어 ${t.coreReps}회`)
+  if (t.extraReps > 0) parts.push(`추가 운동 ${t.extraReps}회`)
   if (t.holdSeconds > 0) parts.push(`버티기 ${Math.round(t.holdSeconds / 60) >= 1 ? `${Math.round(t.holdSeconds / 60)}분` : `${t.holdSeconds}초`}`)
   return parts.join(' · ')
 }

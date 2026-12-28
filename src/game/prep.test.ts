@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  buildPrepSteps, coreRound, emptyPlan, hasPrep, loadPrepLog, loadPrepPlan, loadPrepTempos, prepCoins, prepEstimateSec,
+  EXTRA_BLOCKS, buildPrepSteps, coreRound, emptyPlan, extrasOf, hasPrep, loadPrepLog, loadPrepPlan, loadPrepTempos, prepCoins, prepEstimateSec,
   prepLabel, PrepRunner, prepTotals, savePrepEntry, savePrepPlan, savePrepTempos, squatSets,
   BLOCK_REST_SEC, PREP_LEAD_SEC, PREP_PLAN_KEY, SQUAT_REST_SEC, SQUAT_TEMPO, TEMPO_MAX, TEMPO_MIN,
   type PrepEvent, type PrepStep,
@@ -240,6 +240,61 @@ describe('저장', () => {
     savePrepEntry({ squats: 100, coreReps: 85, holdSeconds: 100, seconds: 700, completed: true, label: '스쿼트 100개 · 코어 85회' }, '2026-12-21T10:00:00.000Z')
     const log = loadPrepLog()
     expect(log.map(e => e.at)).toEqual(['2026-12-21T10:00:00.000Z', '2026-12-20T10:00:00.000Z'])
-    expect(prepTotals(log)).toEqual({ sessions: 2, squats: 300, coreReps: 85, holdSeconds: 100, seconds: 1195 })
+    expect(prepTotals(log)).toEqual({ sessions: 2, squats: 300, coreReps: 85, extraReps: 0, holdSeconds: 100, seconds: 1195 })
+  })
+})
+
+describe('추가 운동 (하체·상체·전신·아령)', () => {
+  it('고른 묶음만, 누른 순서와 상관없이 정해진 순서로 붙는다', () => {
+    expect(hasPrep({ squats: 0, core: 'none', extras: ['dumbbell'] })).toBe(true)
+    expect(hasPrep({ squats: 0, core: 'none', extras: [] })).toBe(false)
+    expect(extrasOf({ squats: 0, core: 'none', extras: ['dumbbell', 'legs'] }).map(b => b.id)).toEqual(['legs', 'dumbbell'])
+    expect(prepLabel({ squats: 50, core: 'one', extras: ['dumbbell', 'legs'] })).toBe('스쿼트 50개 · 코어 1라운드 · 하체 · 아령')
+    const steps = buildPrepSteps({ squats: 0, core: 'none', extras: ['upper'] })
+    expect(steps[0]).toEqual({ kind: 'rest', name: '준비', seconds: 5 })
+    expect(steps.filter(s => s.kind !== 'rest').map(s => (s as { id: string }).id)).toEqual(['push-up', 'superman', 'mountain-climber'])
+    // 동작 사이마다 휴식
+    expect(steps.map(s => s.kind)).toEqual(['rest', 'reps', 'rest', 'reps', 'rest', 'reps'])
+  })
+
+  it('묶음 사이에는 다음 묶음 이름을 알려 주는 휴식이 들어간다', () => {
+    const steps = buildPrepSteps({ squats: 50, core: 'none', extras: ['cardio', 'dumbbell'] })
+    const rests = steps.filter(s => s.kind === 'rest').map(s => s.name)
+    expect(rests).toContain('다음: 전신')
+    expect(rests).toContain('다음: 아령')
+  })
+
+  it('동작 id는 서로, 그리고 스쿼트·코어와 겹치지 않는다', () => {
+    const ids = EXTRA_BLOCKS.flatMap(b => b.steps().flatMap(s => (s.kind === 'rest' ? [] : [s.id])))
+    const base = ['squat', ...coreRound(1, 1).flatMap(s => (s.kind === 'rest' ? [] : [s.id]))]
+    expect(new Set([...ids, ...base]).size).toBe(ids.length + base.length)
+  })
+
+  it('횟수는 추가 운동으로 따로 세고, 버티기(월 싯)는 버티기 시간에 더한다', () => {
+    const r = new PrepRunner(buildPrepSteps({ squats: 0, core: 'none', extras: ['legs'] }))
+    for (let i = 0; i < 60 * 60 * 20 && !r.done; i++) r.update(1 / 60)
+    const s = r.summary()
+    expect(s.completed).toBe(true)
+    expect(s.squats).toBe(0)
+    expect(s.coreReps).toBe(0)
+    expect(s.extraReps).toBe(65)
+    expect(s.holdSeconds).toBe(40)
+    expect(s.label).toBe('추가 운동 65회 · 버티기 40초')
+    expect(prepCoins(s)).toBe(6 + 2)
+  })
+
+  it('스쿼트·코어만 하면 요약에 추가 운동 칸이 생기지 않는다 (옛 기록과 같은 모양)', () => {
+    const r = new PrepRunner(buildPrepSteps({ squats: 50, core: 'none' }))
+    for (let i = 0; i < 60 * 60 * 5 && !r.done; i++) r.update(1 / 60)
+    expect('extraReps' in r.summary()).toBe(false)
+  })
+
+  it('저장: 아는 묶음만 정해진 순서로 되살리고, 옛 저장값(추가 운동 없음)은 그대로 읽는다', () => {
+    savePrepPlan({ squats: 100, core: 'one', extras: ['dumbbell', 'legs'] })
+    expect(loadPrepPlan()).toEqual({ squats: 100, core: 'one', extras: ['legs', 'dumbbell'] })
+    localStorage.setItem('makeRowing.prepPlan.v1', JSON.stringify({ squats: 100, core: 'one', extras: ['yoga', 'upper', 3] }))
+    expect(loadPrepPlan()).toEqual({ squats: 100, core: 'one', extras: ['upper'] })
+    localStorage.setItem('makeRowing.prepPlan.v1', JSON.stringify({ squats: 200, core: 'two' }))
+    expect(loadPrepPlan()).toEqual({ squats: 200, core: 'two' })
   })
 })

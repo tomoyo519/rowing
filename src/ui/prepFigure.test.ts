@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { coreRound } from '../game/prep'
-import { figurePose, FLOOR_Y, footTip, type FigurePose, type Pt } from './prepFigure'
+import { coreRound, EXTRA_BLOCKS } from '../game/prep'
+import { figurePose, FLOOR_Y, footTip, ik, type FigurePose, type Pt } from './prepFigure'
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const points = (f: FigurePose): Pt[] => [f.head, f.neck, f.hip, ...f.arms.flat(), ...f.legs.flat()]
@@ -83,5 +83,69 @@ describe('준비 운동 동작 그림', () => {
     const a = figurePose('plank', 0, 0, 0), b = figurePose('plank', 0, 0, 0.7)
     expect(Math.abs(a.neck[1] - b.neck[1])).toBeLessThan(1.5)
     expect(a.legs[0][1]).toEqual(b.legs[0][1])
+  })
+
+  it('추가 운동(하체·상체·전신·아령)의 모든 동작에 그림이 있고, 상자 안·바닥 위에 있다', () => {
+    const ids = EXTRA_BLOCKS.flatMap(b => b.steps().flatMap(st => (st.kind === 'rest' ? [] : [st.id])))
+    expect(ids).toEqual([
+      'lunge', 'glute-bridge', 'calf-raise', 'wall-sit', 'push-up', 'superman', 'mountain-climber',
+      'jumping-jack', 'burpee', 'db-goblet-squat', 'db-row', 'db-press', 'db-curl', 'db-deadlift',
+    ])
+    const standing = JSON.stringify(figurePose(null, 0, 0, 0))
+    for (const id of ids) {
+      let moved = false
+      for (const count of [2, 3]) {
+        for (let i = 0; i <= 40; i++) {
+          const f = figurePose(id, i / 40, count, i * 0.1)
+          for (const [x, y] of points(f)) {
+            expect(Number.isFinite(x) && Number.isFinite(y), id).toBe(true)
+            expect(x, id).toBeGreaterThanOrEqual(2)
+            expect(x, id).toBeLessThanOrEqual(98)
+            expect(y, id).toBeGreaterThanOrEqual(2)
+            expect(y, id).toBeLessThanOrEqual(FLOOR_Y + 0.01)
+          }
+          if (JSON.stringify(f) !== standing) moved = true
+          // 아령은 아령 운동에서만 든다
+          expect(f.prop, id).toBe(id.startsWith('db-') ? 'dumbbell' : undefined)
+          expect(f.wallX !== undefined, id).toBe(id === 'wall-sit')
+        }
+      }
+      expect(moved, id).toBe(true)
+    }
+  })
+
+  it('두 마디 관절: 마디 길이를 지키고, 닿지 않는 곳은 곧게 편다', () => {
+    const k = ik([0, 0], [20, 10], 20, 20, 1)
+    expect(dist([0, 0], k)).toBeCloseTo(20, 5)
+    expect(dist(k, [20, 10])).toBeCloseTo(20, 5)
+    const far = ik([0, 0], [100, 0], 20, 20, 1)
+    expect(far[0]).toBeCloseTo(20, 1)
+    expect(Math.abs(far[1])).toBeLessThan(0.5)
+  })
+
+  it('런지·마운틴 클라이머는 셀 때마다 다리가 바뀌고, 푸시업은 손발이 바닥에 붙어 있다', () => {
+    const a = figurePose('lunge', 0.6, 2, 0), b = figurePose('lunge', 0.6, 3, 0)
+    expect(a.legs[0]).toEqual(b.legs[1])
+    expect(a.legs[0][1][0]).toBeGreaterThan(a.legs[1][1][0])
+    const m0 = figurePose('mountain-climber', 0, 2, 0), m1 = figurePose('mountain-climber', 0, 3, 0)
+    expect(m0.legs[0][1][0]).toBeGreaterThan(m0.legs[1][1][0])
+    expect(m1.legs[0][1][0]).toBeLessThan(m1.legs[1][1][0])
+    const up = figurePose('push-up', 0, 0, 0), down = figurePose('push-up', 0.6, 0, 0)
+    expect(down.neck[1]).toBeGreaterThan(up.neck[1] + 8)
+    for (const f of [up, down]) {
+      expect(f.arms[0][1]).toEqual(up.arms[0][1])
+      expect(f.legs[0][1][1]).toBeCloseTo(FLOOR_Y, 5)
+    }
+  })
+
+  it('버피는 선 자세에서 시작해 엎드렸다가 뛰어오른다', () => {
+    const start = figurePose('burpee', 0, 0, 0), plank = figurePose('burpee', 0.45, 0, 0), jump = figurePose('burpee', 0.85, 0, 0)
+    const stand = figurePose(null, 0, 0, 0)
+    expect(dist(start.hip, stand.hip)).toBeLessThan(0.01)
+    expect(dist(start.neck, stand.neck)).toBeLessThan(0.01)
+    expect(dist(start.legs[0][0], stand.legs[0][0])).toBeLessThan(0.5)
+    expect(plank.neck[1]).toBeGreaterThan(55)
+    expect(jump.legs[0][1][1]).toBeLessThan(FLOOR_Y - 2)
+    expect(jump.arms[0][1][1]).toBeLessThan(jump.head[1])
   })
 })

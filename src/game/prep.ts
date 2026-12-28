@@ -10,17 +10,22 @@
 
 export type CoreLevel = 'none' | 'one' | 'two'
 
+/** 추가 운동 묶음: 맨몸 하체·상체·전신, 아령 */
+export type ExtraId = 'legs' | 'upper' | 'cardio' | 'dumbbell'
+
 export interface PrepPlan {
   /** 스쿼트 총 개수. 0이면 하지 않는다 */
   squats: number
   core: CoreLevel
+  /** 추가 운동 묶음 — 고른 것을 정해진 순서(EXTRA_BLOCKS)로 한다. 없으면 생략 */
+  extras?: ExtraId[]
 }
 
 export type PrepStep =
   /** 횟수 운동 — tempo(분당 횟수)에 맞춰 자동으로 센다 */
-  | { kind: 'reps'; id: string; name: string; note: string; reps: number; tempo: number }
+  | { kind: 'reps'; id: string; name: string; note: string; reps: number; tempo: number; extra?: true }
   /** 버티기 — 초를 센다 */
-  | { kind: 'hold'; id: string; name: string; note: string; seconds: number }
+  | { kind: 'hold'; id: string; name: string; note: string; seconds: number; extra?: true }
   | { kind: 'rest'; name: string; seconds: number }
 
 /** 선택 화면의 스쿼트 개수 */
@@ -56,7 +61,7 @@ const PREP_LOG_MAX = 300
 export function emptyPlan(): PrepPlan { return { squats: 0, core: 'none' } }
 
 export function hasPrep(plan: PrepPlan): boolean {
-  return plan.squats > 0 || plan.core !== 'none'
+  return plan.squats > 0 || plan.core !== 'none' || (plan.extras?.length ?? 0) > 0
 }
 
 /** 총 개수를 세트로 나눈다 — 한 세트는 50개까지, 세트끼리는 고르게 (120 → 40·40·40) */
@@ -90,6 +95,60 @@ export function coreRound(round: number, rounds: number): PrepStep[] {
   ]
 }
 
+/**
+ * 추가 운동 묶음 — 스쿼트·코어만으로는 단조롭다. 맨몸 세 가지(하체·상체·전신)와 집에 있는 아령으로 하는 한 가지.
+ * 여러 개를 골라도 되고, 이 순서대로 한다. 아령 무게는 정하지 않는다 — 15회를 자세가 무너지지 않고 할 수 있는 무게로.
+ */
+export interface ExtraBlock { id: ExtraId; label: string; hint: string; steps: () => PrepStep[] }
+const move = (id: string, name: string, note: string, reps: number, tempo: number): PrepStep => ({ kind: 'reps', id, name, note, reps, tempo, extra: true })
+const holdFor = (id: string, name: string, note: string, seconds: number): PrepStep => ({ kind: 'hold', id, name, note, seconds, extra: true })
+/** 동작 사이에 휴식을 끼운다 */
+const circuit = (moves: PrepStep[]): PrepStep[] =>
+  moves.flatMap((m, i) => (i > 0 ? [{ kind: 'rest', name: '휴식', seconds: CORE_REST_SEC } as PrepStep, m] : [m]))
+
+export const EXTRA_BLOCKS: readonly ExtraBlock[] = [
+  {
+    id: 'legs', label: '하체', hint: '런지·브리지·카프 레이즈·월 싯',
+    steps: () => circuit([
+      move('lunge', '런지', '좌우 번갈아 한 번씩 셉니다 · 앞 무릎이 발끝을 넘지 않게', 20, 24),
+      move('glute-bridge', '글루트 브리지', '엉덩이를 조이며 들어 올리고 위에서 1초', 20, 30),
+      move('calf-raise', '카프 레이즈', '뒤꿈치를 끝까지 들었다 천천히 내립니다', 25, 40),
+      holdFor('wall-sit', '월 싯', '벽에 등을 대고 무릎 90도로 버팁니다', 40),
+    ]),
+  },
+  {
+    id: 'upper', label: '상체', hint: '푸시업·슈퍼맨·마운틴 클라이머',
+    steps: () => circuit([
+      move('push-up', '푸시업', '몸을 일직선으로 · 힘들면 무릎을 대고', 15, 24),
+      move('superman', '슈퍼맨', '엎드려 팔다리를 함께 들고 위에서 1초', 15, 24),
+      move('mountain-climber', '마운틴 클라이머', '무릎을 번갈아 가슴으로 · 한 발에 한 번', 30, 70),
+    ]),
+  },
+  {
+    id: 'cardio', label: '전신', hint: '점핑잭·버피',
+    steps: () => circuit([
+      move('jumping-jack', '점핑잭', '팔과 다리를 함께 벌렸다 모읍니다', 40, 60),
+      move('burpee', '버피', '앉고 · 다리 뻗고 · 당기고 · 뛰기', 10, 12),
+    ]),
+  },
+  {
+    id: 'dumbbell', label: '아령', hint: '고블릿 스쿼트·로우·프레스·컬·데드리프트',
+    steps: () => circuit([
+      move('db-goblet-squat', '고블릿 스쿼트', '아령 하나를 가슴 앞에 세워 들고 앉습니다', 15, 24),
+      move('db-row', '아령 로우', '허리를 펴고 숙인 채 팔꿈치를 뒤로 당깁니다', 15, 30),
+      move('db-press', '숄더 프레스', '어깨 높이에서 머리 위로 밀어 올립니다', 15, 30),
+      move('db-curl', '아령 컬', '팔꿈치를 옆구리에 붙이고 들어 올립니다', 15, 30),
+      move('db-deadlift', '아령 데드리프트', '허리는 펴고 엉덩이를 뒤로 빼며 숙입니다', 15, 24),
+    ]),
+  },
+]
+
+/** 고른 추가 운동을 정해진 순서로 (모르는 id·중복은 버린다) */
+export function extrasOf(plan: PrepPlan): ExtraBlock[] {
+  const picked = new Set(plan.extras ?? [])
+  return EXTRA_BLOCKS.filter(b => picked.has(b.id))
+}
+
 /** 선택한 계획을 단계 목록으로 푼다. 맨 앞에 준비 시간이 붙는다 */
 export function buildPrepSteps(plan: PrepPlan): PrepStep[] {
   const steps: PrepStep[] = []
@@ -107,6 +166,10 @@ export function buildPrepSteps(plan: PrepPlan): PrepStep[] {
     if (steps.length) steps.push({ kind: 'rest', name: r === 1 ? '매트로 이동' : '휴식', seconds: BLOCK_REST_SEC })
     steps.push(...coreRound(r, rounds))
   }
+  for (const block of extrasOf(plan)) {
+    if (steps.length) steps.push({ kind: 'rest', name: `다음: ${block.label}`, seconds: BLOCK_REST_SEC })
+    steps.push(...block.steps())
+  }
   if (steps.length) steps.unshift({ kind: 'rest', name: '준비', seconds: PREP_LEAD_SEC })
   return steps
 }
@@ -122,6 +185,7 @@ export function prepLabel(plan: PrepPlan): string {
   if (plan.squats > 0) parts.push(`스쿼트 ${plan.squats}개`)
   if (plan.core === 'one') parts.push('코어 1라운드')
   if (plan.core === 'two') parts.push('코어 2라운드')
+  for (const block of extrasOf(plan)) parts.push(block.label)
   return parts.join(' · ')
 }
 
@@ -141,6 +205,8 @@ export interface PrepSummary {
   coreReps: number
   /** 버티기 시간의 합 (초) */
   holdSeconds: number
+  /** 추가 운동(하체·상체·전신·아령) 횟수의 합. 하지 않았으면 없다 */
+  extraReps?: number
   /** 시작부터 끝까지 (초, 일시정지 제외) */
   seconds: number
   /** 건너뛰지 않고 끝까지 했는지 */
@@ -150,14 +216,15 @@ export interface PrepSummary {
 }
 
 /** 준비 운동 코인: 횟수 10개당 1, 버티기 20초당 1 */
-export function prepCoins(s: Pick<PrepSummary, 'squats' | 'coreReps' | 'holdSeconds'>): number {
-  return Math.floor((s.squats + s.coreReps) / 10) + Math.floor(s.holdSeconds / 20)
+export function prepCoins(s: Pick<PrepSummary, 'squats' | 'coreReps' | 'holdSeconds' | 'extraReps'>): number {
+  return Math.floor((s.squats + s.coreReps + (s.extraReps ?? 0)) / 10) + Math.floor(s.holdSeconds / 20)
 }
 
-function summaryLabel(squats: number, coreReps: number, holdSeconds: number): string {
+function summaryLabel(squats: number, coreReps: number, holdSeconds: number, extraReps = 0): string {
   const parts: string[] = []
   if (squats > 0) parts.push(`스쿼트 ${squats}개`)
   if (coreReps > 0) parts.push(`코어 ${coreReps}회`)
+  if (extraReps > 0) parts.push(`추가 운동 ${extraReps}회`)
   if (holdSeconds >= 1) {
     const s = Math.round(holdSeconds)
     parts.push(`버티기 ${s >= 60 ? `${Math.floor(s / 60)}분 ` : ''}${s % 60 ? `${s % 60}초` : ''}`.trim())
@@ -180,6 +247,7 @@ export class PrepRunner {
   private skipped = false
   private squats = 0
   private coreReps = 0
+  private extraReps = 0
   private holdSeconds = 0
   private lastCountdown = 0
   /** 운동별 박자 (분당 횟수). 사용자가 바꾼 값이 기본값보다 우선한다 */
@@ -272,6 +340,7 @@ export class PrepRunner {
     const s = this.steps[this.index]!
     if (s.kind === 'reps') {
       if (s.id === 'squat') this.squats += this.count
+      else if (s.extra) this.extraReps += this.count
       else this.coreReps += this.count
     } else if (s.kind === 'hold') {
       this.holdSeconds += Math.min(s.seconds, this.stepElapsed)
@@ -329,6 +398,7 @@ export class PrepRunner {
     const s = this.steps[this.index]!
     if (s.kind === 'reps') {
       if (s.id === 'squat') this.squats += this.count
+      else if (s.extra) this.extraReps += this.count
       else this.coreReps += this.count
     } else if (s.kind === 'hold') {
       this.holdSeconds += Math.min(s.seconds, this.stepElapsed)
@@ -345,9 +415,10 @@ export class PrepRunner {
       squats: this.squats,
       coreReps: this.coreReps,
       holdSeconds: Math.round(this.holdSeconds),
+      ...(this.extraReps > 0 ? { extraReps: this.extraReps } : {}),
       seconds: Math.round(this.totalElapsed),
       completed: this.done && !this.skipped,
-      label: summaryLabel(this.squats, this.coreReps, this.holdSeconds),
+      label: summaryLabel(this.squats, this.coreReps, this.holdSeconds, this.extraReps),
     }
   }
 }
@@ -361,7 +432,8 @@ export function loadPrepPlan(): PrepPlan {
     const p = JSON.parse(raw) as Partial<PrepPlan>
     const squats = Number.isFinite(p.squats) ? Math.max(0, Math.min(1000, Math.floor(p.squats!))) : 0
     const core: CoreLevel = p.core === 'one' || p.core === 'two' ? p.core : 'none'
-    return { squats, core }
+    const extras = Array.isArray(p.extras) ? EXTRA_BLOCKS.map(b => b.id).filter(id => (p.extras as unknown[]).includes(id)) : []
+    return extras.length ? { squats, core, extras } : { squats, core }
   } catch { return emptyPlan() }
 }
 
@@ -410,6 +482,7 @@ export function prepTotals(log: readonly PrepLogEntry[] = loadPrepLog()) {
     sessions: log.length,
     squats: log.reduce((a, e) => a + (e.squats || 0), 0),
     coreReps: log.reduce((a, e) => a + (e.coreReps || 0), 0),
+    extraReps: log.reduce((a, e) => a + (e.extraReps || 0), 0),
     holdSeconds: log.reduce((a, e) => a + (e.holdSeconds || 0), 0),
     seconds: log.reduce((a, e) => a + (e.seconds || 0), 0),
   }

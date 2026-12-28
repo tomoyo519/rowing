@@ -29,6 +29,7 @@ export function renderHistory(onBack: () => void) {
       const parts = [`${p.sessions}번`]
       if (p.squats > 0) parts.push(`스쿼트 ${p.squats.toLocaleString('ko-KR')}개`)
       if (p.coreReps > 0) parts.push(`코어 ${p.coreReps.toLocaleString('ko-KR')}회`)
+      if (p.extraReps > 0) parts.push(`추가 운동 ${p.extraReps.toLocaleString('ko-KR')}회`)
       if (p.holdSeconds > 0) parts.push(`버티기 ${Math.round(p.holdSeconds / 60)}분`)
       prepEl.textContent = `로잉 전 운동 누적: ${parts.join(' · ')}`
     }

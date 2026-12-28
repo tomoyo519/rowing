@@ -182,7 +182,7 @@ export class PrepScreen {
     if (!r || this.finished) return
     this.finished = true
     const s = r.summary()
-    const didSomething = s.squats > 0 || s.coreReps > 0 || s.holdSeconds > 0
+    const didSomething = s.squats > 0 || s.coreReps > 0 || s.holdSeconds > 0 || (s.extraReps ?? 0) > 0
     this.summary = didSomething ? s : null
     let coins = 0
     if (didSomething) {
