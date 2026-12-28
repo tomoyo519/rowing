@@ -138,6 +138,8 @@ export interface SplitChartOptions {
   durationSec: number
   width: number
   height?: number
+  /** 겹쳐 그릴 지난 기록 (같은 코스의 바로 앞 완주) — 회색 점선. 견주는 상대이지 오늘의 값이 아니다 */
+  past?: { label: string; curve: SplitPoint[] }
 }
 
 export interface SplitChartPoint extends SplitPoint {
@@ -145,6 +147,8 @@ export interface SplitChartPoint extends SplitPoint {
   y: number
   /** 그 시각의 목표 스플릿. 코스를 모르면 null */
   target: number | null
+  /** 지난 기록의 그 시각 스플릿. 겹쳐 그리지 않거나 그 시각의 값이 없으면 null */
+  past: number | null
 }
 
 export interface SplitChartModel {
@@ -182,7 +186,8 @@ export function niceSplitDomain(lo: number, hi: number): { lo: number; hi: numbe
  * 직접 표기는 가장 빠른 지점 하나와 끝점뿐이고, 나머지 값은 눈금·툴팁·표가 맡는다.
  */
 export function buildSplitChart(o: SplitChartOptions): SplitChartModel | null {
-  const pts = o.curve.filter(p => isFinite(p.split) && p.split > 0 && p.split < 600)
+  const valid = (p: SplitPoint) => isFinite(p.split) && p.split > 0 && p.split < 600
+  const pts = o.curve.filter(valid)
   if (pts.length < 2) return null
   const W = Math.max(200, Math.round(o.width)), H = o.height ?? 140
   const plot = { l: 48, r: 16, t: 14, b: 24, W, H }
@@ -200,12 +205,24 @@ export function buildSplitChart(o: SplitChartOptions): SplitChartModel | null {
     lo = Math.min(lo, Math.min(...targetLine.map(p => p.split)) - 4)
     hi = Math.max(hi, Math.max(...targetLine.map(p => p.split)) + 4)
   }
+  const past = (o.past?.curve ?? []).filter(p => valid(p) && p.t <= tMax)
+  const hasPast = past.length >= 2
+  if (hasPast) {
+    lo = Math.min(lo, Math.min(...past.map(p => p.split)) - 2)
+    hi = Math.max(hi, Math.max(...past.map(p => p.split)) + 2)
+  }
+  /** 지난 기록에서 그 시각(±30초)에 가장 가까운 값 — 두 곡선 모두 1분 간격이라 대개 같은 시각이다 */
+  const pastAt = (t: number): number | null => {
+    if (!hasPast) return null
+    const near = past.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a))
+    return Math.abs(near.t - t) <= 30 ? near.split : null
+  }
   const domain = niceSplitDomain(lo, hi)
   lo = domain.lo; hi = domain.hi
   const x = (t: number) => plot.l + (t / tMax) * (W - plot.l - plot.r)
   const y = (s: number) => plot.t + ((s - lo) / (hi - lo)) * (H - plot.t - plot.b)
 
-  const points: SplitChartPoint[] = pts.map(p => ({ t: p.t, split: p.split, x: x(p.t), y: y(p.split), target: target(p.t) }))
+  const points: SplitChartPoint[] = pts.map(p => ({ t: p.t, split: p.split, x: x(p.t), y: y(p.split), target: target(p.t), past: pastAt(p.t) }))
 
   // 눈금과 격자 (실선 헤어라인, 글자는 흐린 잉크)
   const grid: string[] = []
@@ -245,6 +262,7 @@ export function buildSplitChart(o: SplitChartOptions): SplitChartModel | null {
     bands = `<path class="hband wash" d="M${points.map(p => `${f1(p.x)},${f1(p.y)}`).join(' L')} L${f1(points[points.length - 1]!.x)},${base} L${f1(points[0]!.x)},${base} Z"/>`
   }
 
+  const pastPath = hasPast ? `<path class="hcurve-past" d="M${past.map(p => `${f1(x(p.t))},${f1(y(p.split))}`).join(' L')}"/>` : ''
   const line = `<path class="hcurve-line" d="M${points.map(p => `${f1(p.x)},${f1(p.y)}`).join(' L')}"/>`
   const best = points.reduce((a, b) => (b.split < a.split ? b : a))
   const last = points[points.length - 1]!
@@ -253,13 +271,14 @@ export function buildSplitChart(o: SplitChartOptions): SplitChartModel | null {
     <text class="hlabel num" x="${f1(best.x)}" y="${f1(labelY)}" text-anchor="middle">${formatSplit(best.split)}</text>
     <circle class="hdot" cx="${f1(last.x)}" cy="${f1(last.y)}" r="4"/>`
 
-  const legend = `<div class="hlegend"><span><i class="me"></i>내 스플릿</span>${hasTarget ? '<span><i class="tg"></i>목표</span>' : ''}<span class="hint">위가 빠름</span></div>`
-  const rows = points.map(p => `<tr><td>${formatClock(p.t)}</td><td>${formatSplit(p.split)}</td><td>${p.target === null ? '—' : formatSplit(p.target)}</td><td>${p.target === null ? '—' : signedSeconds(p.split - p.target)}</td></tr>`).join('')
-  const table = `<details class="htable"><summary>표로 보기</summary><table><thead><tr><th>시각</th><th>스플릿</th><th>목표</th><th>차이</th></tr></thead><tbody>${rows}</tbody></table></details>`
+  const pastLabel = hasPast ? escapeHtml(o.past!.label) : ''
+  const legend = `<div class="hlegend"><span><i class="me"></i>내 스플릿</span>${hasTarget ? '<span><i class="tg"></i>목표</span>' : ''}${hasPast ? `<span><i class="pv"></i>${pastLabel}</span>` : ''}<span class="hint">위가 빠름</span></div>`
+  const rows = points.map(p => `<tr><td>${formatClock(p.t)}</td><td>${formatSplit(p.split)}</td><td>${p.target === null ? '—' : formatSplit(p.target)}</td><td>${p.target === null ? '—' : signedSeconds(p.split - p.target)}</td>${hasPast ? `<td>${p.past === null ? '—' : formatSplit(p.past)}</td>` : ''}</tr>`).join('')
+  const table = `<details class="htable"><summary>표로 보기</summary><table><thead><tr><th>시각</th><th>스플릿</th><th>목표</th><th>차이</th>${hasPast ? `<th>${pastLabel}</th>` : ''}</tr></thead><tbody>${rows}</tbody></table></details>`
 
   const html = `<div class="hchart" style="height:${H}px">
     <svg class="hcurve" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="스플릿 추이">
-      ${grid.join('')}${bands}${targetPath}${line}${marks}
+      ${grid.join('')}${bands}${targetPath}${pastPath}${line}${marks}
       <line class="hx" id="${o.id}-hx" x1="0" x2="0" y1="${plot.t}" y2="${H - plot.b}" style="display:none"/>
     </svg><div class="htip num" id="${o.id}-tip" hidden></div></div>${legend}${table}`
   return { html, points, plot, tMax, lo, hi, step: domain.step }
@@ -295,7 +314,8 @@ export function renderSplitChart(host: HTMLElement, o: Omit<SplitChartOptions, '
     hx.setAttribute('x2', String(best.x))
     hx.style.display = ''
     const delta = best.target === null ? '' : ` · 목표 ${formatSplit(best.target)} (${signedSeconds(best.split - best.target)})`
-    tip.textContent = `${formatClock(best.t)} · ${formatSplit(best.split)}${delta}`
+    const past = best.past === null || !o.past ? '' : ` · ${o.past.label} ${formatSplit(best.past)}`
+    tip.textContent = `${formatClock(best.t)} · ${formatSplit(best.split)}${delta}${past}`
     tip.hidden = false
     const flip = best.x > plot.W * 0.6
     tip.style.left = `${best.x}px`

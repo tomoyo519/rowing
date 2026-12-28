@@ -101,6 +101,38 @@ describe('스플릿 추이 차트', () => {
     expect(m.html).toContain('내 스플릿')
     expect(m.html).toContain('목표')
   })
+
+  it('지난 기록을 겹치면 점선 하나와 범례·표의 한 칸이 늘고, 세로축이 그 값까지 담는다', () => {
+    const past = { label: '지난번 12/14', curve: curve.map(p => ({ t: p.t, split: p.split + 30 })) }
+    const base = buildSplitChart({ id: 'a', curve, baseSplit: 135, course: steady, durationSec: 1800, width: 600 })!
+    const m = buildSplitChart({ id: 'a', curve, baseSplit: 135, course: steady, durationSec: 1800, width: 600, past })!
+    expect(base.html).not.toContain('hcurve-past')
+    expect(base.points.every(p => p.past === null)).toBe(true)
+    expect((m.html.match(/class="hcurve-past"/g) ?? []).length).toBe(1)
+    expect(m.html).toContain('<i class="pv"></i>지난번 12/14')
+    expect(m.html).toContain('<th>지난번 12/14</th>')
+    expect(m.points.every(p => p.past === p.split + 30)).toBe(true)
+    expect(m.hi).toBeGreaterThanOrEqual(Math.max(...past.curve.map(p => p.split)))
+    expect(m.hi).toBeGreaterThan(base.hi)
+    // 직접 표기는 그대로 하나 — 지난 기록의 값은 누르면 나오는 값과 표가 맡는다
+    expect((m.html.match(/class="hlabel num"/g) ?? []).length).toBe(1)
+  })
+
+  it('지난 기록이 점 하나뿐이거나 읽을 수 없는 값이면 겹치지 않는다', () => {
+    for (const bad of [[], [{ t: 0, split: 140 }], [{ t: 0, split: NaN }, { t: 60, split: 0 }, { t: 120, split: 900 }]]) {
+      const m = buildSplitChart({ id: 'a', curve, baseSplit: 135, course: steady, durationSec: 1800, width: 600, past: { label: '지난번', curve: bad } })!
+      expect(m.html).not.toContain('hcurve-past')
+      expect(m.html).not.toContain('지난번')
+    }
+  })
+
+  it('지난 기록이 더 짧게 끝났으면 그 뒤의 시각에는 값이 없다', () => {
+    const past = { label: '지난번', curve: curve.filter(p => p.t <= 600).map(p => ({ t: p.t, split: p.split + 5 })) }
+    const m = buildSplitChart({ id: 'a', curve, baseSplit: 135, course: steady, durationSec: 1800, width: 600, past })!
+    expect(m.points.filter(p => p.t <= 600).every(p => p.past !== null)).toBe(true)
+    expect(m.points.filter(p => p.t > 660).every(p => p.past === null)).toBe(true)
+    expect(m.html).toContain('<td>—</td></tr>')
+  })
 })
 
 describe('스플릿 축 눈금 — 범위가 넓어도 글자가 겹치지 않는다', () => {

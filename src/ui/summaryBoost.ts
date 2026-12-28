@@ -79,7 +79,7 @@ function goalsHtml(model: BoostModel): string {
 }
 
 /** 추이 카드의 비교 칩 — 앞선 만큼은 초록 화살표로, 못 미친 만큼은 색 없이 숫자만 적는다 */
-function softDelta(d: number | null, ref: string): string {
+export function softDelta(d: number | null, ref: string): string {
   if (d === null || !isFinite(d)) return ''
   if (Math.abs(d) < 0.5) return `<span class="delta flat"><i>●</i><b class="num">같음</b><span>${escapeHtml(ref)}</span></span>`
   return d > 0

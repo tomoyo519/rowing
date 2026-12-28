@@ -759,8 +759,9 @@ $('btn-start').addEventListener('click', () => {
 
 // ── 기록 화면 ───────────────────────────────────────────────
 function goHistory(back: () => void) {
-  renderHistory(back)
+  // 성장 그래프는 폭을 재서 그린다 — 화면을 먼저 보이게 해야 첫 프레임부터 그려져 있다
   show('screen-history')
+  renderHistory(back)
 }
 $('btn-history').addEventListener('click', () => goHistory(() => show('screen-connect')))
 $('btn-history-2').addEventListener('click', () => goHistory(() => show('screen-course')))

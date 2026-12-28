@@ -900,6 +900,66 @@
   .tile .delta { margin-top: 7px; padding: 3px 8px; font-size: 11.5px; }
   @media (max-width: 520px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
 
+  /* 성장 블록 (src/ui/growthPanel.ts) — 과거의 나와 지금의 나.
+     색은 하나(청록)의 두 단계다: 과거는 옅게(--gr-past), 지금은 짙게(--accent-2). 기록 하나하나는 회색 점, 최고는 금색 마름모 */
+  .gr { --gr-past: rgba(53,194,165,.55); display: grid; gap: 12px; margin-bottom: 30px; word-break: keep-all; }
+  .gr-filters { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; }
+  .gr-pick { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); min-width: 0; }
+  .gr-pick select {
+    font: inherit; font-size: 13.5px; font-weight: 600; color: var(--text); min-width: 0; max-width: 100%;
+    padding: 9px 34px 9px 13px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer;
+    -webkit-appearance: none; appearance: none;
+    background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238fa3b6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 13px center;
+  }
+  .gr-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .gr-chips .prep-chip { padding: 9px 13px; font-size: 13px; border-radius: 10px; }
+  .gr-card { padding: 16px 16px 14px; min-width: 0; }
+  .gr-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .gr-head .k { color: var(--muted); }
+  .gr-hint { font-size: 11px; color: var(--muted); }
+  .gr-title { font-size: 21px; font-weight: 800; letter-spacing: -.02em; line-height: 1.3; margin: 0 0 16px; }
+  /* 나란히 달리기: 두 레인의 막대가 0에서 자라난다 (화면에 들어올 때 한 번) */
+  .gr-race { display: grid; gap: 9px; }
+  .gr-lane { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: 12.5px; color: var(--muted); }
+  .gr-lane.now { color: var(--text); font-weight: 700; }
+  .gr-water { height: 12px; border-radius: 0 4px 4px 0; background: rgba(255,255,255,.04); }
+  .gr-water i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--gr-past); transform-origin: left; transform: scaleX(0); transition: transform .9s cubic-bezier(.2,.8,.2,1); }
+  .gr-lane.now .gr-water i { background: var(--accent-2); transition-delay: .12s; }
+  .gr-race.grown .gr-water i { transform: scaleX(1); }
+  @media (prefers-reduced-motion: reduce) { .gr-water i { transition: none; } }
+  .gr-lane b { min-width: 62px; text-align: right; font-size: 15px; font-weight: 700; color: var(--text); }
+  .gr-lane b small { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 2px; font-family: -apple-system, system-ui, sans-serif; }
+  .gr-cap { font-size: 12.5px; color: var(--muted); margin: 12px 0 0; line-height: 1.5; }
+  .gr-cap b { color: var(--text); font-weight: 700; }
+  .gr-cap.sm { font-size: 11.5px; margin-top: 4px; }
+  .gr-cap.keys { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
+  .gr-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: var(--gr-past); }
+  .gr-key.now { background: var(--accent-2); }
+  /* 값 네 칸: 누르면 아래 그래프가 그 값으로 바뀐다 */
+  /* 칸 수(값이 없는 칸은 빠진다)만큼 한 줄로 고르게 나눈다. 좁으면 두 칸씩 */
+  .gr-tiles { margin-bottom: 0; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  @media (max-width: 690px) { .gr-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row; } }
+  .gr-tile { display: grid; gap: 3px; justify-items: start; align-content: start; min-width: 0; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+  .gr-tile.sel { border-color: var(--accent-2); box-shadow: 0 0 0 3px rgba(53,194,165,.16); }
+  .gr-tile .k { margin-bottom: 2px; }
+  .gr-was { font-size: 11.5px; color: var(--muted); }
+  .gr-tile .delta { margin-top: 4px; }
+  .gr-spark { display: block; width: 100%; height: 24px; margin-top: 8px; overflow: visible; }
+  .gr-spark path { fill: none; stroke: rgba(255,255,255,.26); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .gr-spark path.now { stroke: var(--accent-2); }
+  /* 흐름 그래프: 선 = 최근 평균, 가로 점선 = 과거의 나(기준선) */
+  .gr-avg { fill: none; stroke: var(--accent-2); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .gr-ref { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .hlabel.ref { fill: var(--muted); font-weight: 600; }
+  .tr-dot.now { fill: var(--accent-2); }
+  .gr-legend i.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .gr-legend i.ref, .hlegend i.pv { height: 0; background: none; border-top: 1.5px dashed var(--muted); border-radius: 0; }
+  .gr-bar { fill: var(--gr-past); }
+  .gr-bar.now { fill: var(--accent-2); }
+  /* 펼친 기록의 스플릿 차트에 겹치는 지난번의 나 */
+  .hcurve-past { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; stroke-linejoin: round; }
+  .hist-title { font-size: 15px; font-weight: 700; margin: 0 0 12px; }
+
   .hist-list { display: flex; flex-direction: column; gap: 9px; margin-bottom: 26px; }
   .hrow {
     text-align: left; width: 100%; background: var(--panel);
@@ -934,7 +994,8 @@
     background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
     padding: 5px 9px; font-size: 12px; white-space: nowrap; box-shadow: 0 8px 20px rgba(0,0,0,.35);
   }
-  .hlegend { display: flex; gap: 14px; margin-top: 8px; font-size: 11px; color: var(--muted); align-items: center; }
+  .hlegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 11px; color: var(--muted); align-items: center; }
+  .hlegend span { white-space: nowrap; }
   .hlegend i { display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: middle; background: var(--accent-2); border-radius: 1px; }
   .hlegend i.tg { background: rgba(255,255,255,.4); }
   .hlegend .hint { margin-left: auto; }
@@ -1376,6 +1437,9 @@
     <div class="tiles" id="hist-totals"></div>
     <!-- 로잉 전 운동 누적 (있을 때만) -->
     <p class="sub" id="hist-prep" hidden></p>
+    <!-- 성장 블록: 과거의 나·지금의 나, 흐름 그래프, 주마다 저은 거리 (기록이 있을 때만) -->
+    <div class="gr" id="hist-growth" hidden></div>
+    <h2 class="hist-title" id="hist-list-title" hidden>지난 기록</h2>
     <div class="hist-list" id="hist-list"></div>
     <button id="btn-hist-back" class="btn ghost">돌아가기</button>
   </div>
