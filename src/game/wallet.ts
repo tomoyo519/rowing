@@ -1,9 +1,10 @@
 import type { RigColors } from '../three/rig'
+import type { BoatShape } from '../three/boats'
 
 /**
  * 코인 지갑과 해금 — 세션을 넘어가는 동기.
  *
- * 완주·거리·콤보·파워 구간·체크포인트·백조·심박 부스트로 코인을 모아 보트 색과 노 색을 산다.
+ * 완주·거리·콤보·파워 구간·체크포인트·떼 건너기·심박 부스트로 코인을 모아 보트 모양과 보트 색, 노 색을 산다.
  * 지갑은 이 브라우저(localStorage)에 남는다. 기록처럼 브라우저 데이터를 지우면 함께 사라진다.
  *
  * 코인 규칙은 한곳(COIN_RULES)에 모아 둔다 — 요약 화면의 내역과 실제 적립이 어긋나지 않게 CoinLedger가 같은 상수를 쓴다.
@@ -26,12 +27,34 @@ export interface BladeSkin {
   oar: string
 }
 
+export interface BoatSkin {
+  id: BoatShape
+  label: string
+  cost: number
+}
+
+/**
+ * 보트 모양 (three/boats.ts). 첫 항목은 기본(무료)인 레이싱 셸이다.
+ * 모양만 다르고 빠르기는 같다 — 사람·노·시트의 자리가 같아 젓는 동작도 그대로다.
+ */
+export const BOATS: readonly BoatSkin[] = [
+  { id: 'shell', label: '레이싱 셸', cost: 0 },
+  { id: 'skiff', label: '나무 보트', cost: 150 },
+  { id: 'duck', label: '오리배', cost: 220 },
+  { id: 'swan', label: '백조 보트', cost: 280 },
+  { id: 'gondola', label: '곤돌라', cost: 340 },
+  { id: 'viking', label: '바이킹선', cost: 420 },
+  { id: 'dragon', label: '용선', cost: 500 },
+]
+
 /** 선체 색. 첫 항목은 기본(무료)이고 rig.ts의 COLORS_PLAYER와 같다 */
 export const HULLS: readonly HullSkin[] = [
   { id: 'navy', label: '네이비', cost: 0, hull: '#112b40', trim: '#dce5e8' },
   { id: 'coral', label: '코랄', cost: 120, hull: '#c2412f', trim: '#f5e1d6' },
+  { id: 'lemon', label: '레몬', cost: 140, hull: '#f0c030', trim: '#fff6cf' },
   { id: 'forest', label: '포레스트', cost: 160, hull: '#1f5a3a', trim: '#d8ead9' },
   { id: 'sunset', label: '선셋', cost: 200, hull: '#d97a2b', trim: '#ffe8c7' },
+  { id: 'pearl', label: '펄 화이트', cost: 240, hull: '#eef1f3', trim: '#aebbc6' },
   { id: 'violet', label: '바이올렛', cost: 260, hull: '#4a2d82', trim: '#e3dcf7' },
   { id: 'carbon', label: '카본', cost: 320, hull: '#1a1d22', trim: '#9aa3ad' },
   { id: 'gold', label: '골드', cost: 500, hull: '#b8892e', trim: '#fff1c4' },
@@ -72,6 +95,8 @@ export interface WalletState {
   unlocked: string[]
   hull: string
   blade: string
+  /** 보트 모양 (BOATS의 id) */
+  shape: BoatShape
   /** 마지막으로 완주한 날 (YYYY-MM-DD, KST) */
   lastDay: string | null
   /** 연속 완주 일수 */
@@ -79,7 +104,9 @@ export interface WalletState {
 }
 
 export function emptyWallet(): WalletState {
-  return { coins: 0, earned: 0, unlocked: ['hull:navy', 'blade:white'], hull: 'navy', blade: 'white', lastDay: null, streak: 0 }
+  return {
+    coins: 0, earned: 0, unlocked: ['hull:navy', 'blade:white'], hull: 'navy', blade: 'white', shape: 'shell', lastDay: null, streak: 0,
+  }
 }
 
 export function loadWallet(): WalletState {
@@ -94,6 +121,8 @@ export function loadWallet(): WalletState {
       unlocked: Array.isArray(parsed.unlocked) ? [...new Set([...base.unlocked, ...parsed.unlocked.filter(x => typeof x === 'string')])] : base.unlocked,
       hull: typeof parsed.hull === 'string' && HULLS.some(h => h.id === parsed.hull) ? parsed.hull : 'navy',
       blade: typeof parsed.blade === 'string' && BLADES.some(b => b.id === parsed.blade) ? parsed.blade : 'white',
+      // 예전 지갑에는 모양이 없다 — 레이싱 셸로 읽는다
+      shape: BOATS.find(b => b.id === parsed.shape)?.id ?? 'shell',
       lastDay: typeof parsed.lastDay === 'string' ? parsed.lastDay : null,
       streak: Number.isFinite(parsed.streak) ? Math.max(0, Math.floor(parsed.streak!)) : 0,
     }
@@ -106,17 +135,24 @@ export function saveWallet(w: WalletState) {
   try { localStorage.setItem(WALLET_KEY, JSON.stringify(w)) } catch { /* 저장소 미지원 — 이번 세션만 */ }
 }
 
-export type SkinKey = `hull:${string}` | `blade:${string}`
+/** 살 수 있는 것의 종류: 선체 색, 노 색, 보트 모양 */
+export type SkinKind = 'hull' | 'blade' | 'shape'
+export type SkinKey = `${SkinKind}:${string}`
 
-export function skinKey(kind: 'hull' | 'blade', id: string): SkinKey { return `${kind}:${id}` }
+export function skinKey(kind: SkinKind, id: string): SkinKey { return `${kind}:${id}` }
 
-export function isUnlocked(w: WalletState, kind: 'hull' | 'blade', id: string) {
-  return w.unlocked.includes(skinKey(kind, id))
+function skinItem(kind: SkinKind, id: string): { id: string; cost: number } | undefined {
+  return kind === 'hull' ? HULLS.find(h => h.id === id) : kind === 'blade' ? BLADES.find(b => b.id === id) : BOATS.find(b => b.id === id)
+}
+
+/** 산 것, 그리고 값이 0인 기본(레이싱 셸처럼 예전 지갑에 해금 기록이 없는 것)은 열려 있다 */
+export function isUnlocked(w: WalletState, kind: SkinKind, id: string) {
+  return w.unlocked.includes(skinKey(kind, id)) || skinItem(kind, id)?.cost === 0
 }
 
 /** 살 수 있으면 산 뒤의 지갑을, 아니면 null. 이미 가진 건 그대로 돌려준다(선택만 바뀐다) */
-export function buySkin(w: WalletState, kind: 'hull' | 'blade', id: string): WalletState | null {
-  const item = kind === 'hull' ? HULLS.find(h => h.id === id) : BLADES.find(b => b.id === id)
+export function buySkin(w: WalletState, kind: SkinKind, id: string): WalletState | null {
+  const item = skinItem(kind, id)
   if (!item) return null
   if (isUnlocked(w, kind, id)) return selectSkin(w, kind, id)
   if (w.coins < item.cost) return null
@@ -124,16 +160,20 @@ export function buySkin(w: WalletState, kind: 'hull' | 'blade', id: string): Wal
   return selectSkin(next, kind, id)
 }
 
-export function selectSkin(w: WalletState, kind: 'hull' | 'blade', id: string): WalletState {
-  if (!isUnlocked(w, kind, id)) return w
-  return kind === 'hull' ? { ...w, hull: id } : { ...w, blade: id }
+export function selectSkin(w: WalletState, kind: SkinKind, id: string): WalletState {
+  if (!skinItem(kind, id) || !isUnlocked(w, kind, id)) return w
+  return kind === 'hull' ? { ...w, hull: id } : kind === 'blade' ? { ...w, blade: id } : { ...w, shape: id as BoatShape }
 }
 
-/** 지갑의 선택을 리그 색에 입힌다. base는 기본 플레이어 색(COLORS_PLAYER) */
-export function playerRigColors(w: Pick<WalletState, 'hull' | 'blade'>, base: RigColors): RigColors {
+/** 지갑의 선택을 리그에 입힌다 (선체 색·노 색·보트 모양). base는 기본 플레이어 색(COLORS_PLAYER) */
+export function playerRigColors(w: Pick<WalletState, 'hull' | 'blade'> & { shape?: string }, base: RigColors): RigColors {
   const hull = HULLS.find(h => h.id === w.hull) ?? HULLS[0]!
   const blade = BLADES.find(b => b.id === w.blade) ?? BLADES[0]!
-  return { ...base, hull: hull.hull, trim: hull.trim, blade: blade.blade, oar: blade.oar }
+  const boat = BOATS.find(b => b.id === w.shape) ?? BOATS[0]!
+  const colors: RigColors = { ...base, hull: hull.hull, trim: hull.trim, blade: blade.blade, oar: blade.oar }
+  // 셸은 기본이라 적지 않는다 — 기본 지갑은 base와 똑같은 값이 된다
+  if (boat.id !== 'shell') colors.shape = boat.id
+  return colors
 }
 
 /** 코인을 더한다 (음수 불가) */

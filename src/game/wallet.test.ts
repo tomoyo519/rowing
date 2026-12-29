@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
-  HULLS, BLADES, COIN_RULES, WALLET_KEY, emptyWallet, loadWallet, saveWallet, buySkin, selectSkin, isUnlocked,
+  HULLS, BLADES, BOATS, COIN_RULES, WALLET_KEY, emptyWallet, loadWallet, saveWallet, buySkin, selectSkin, isUnlocked,
   skinKey, playerRigColors, addCoins, touchDay, previousDay, CoinLedger, type WalletState,
 } from './wallet'
 import { COMBO_MILESTONES } from './combo'
 import { COLORS_PLAYER } from '../three/rig'
+import { BOAT_SHAPES } from '../three/boats'
 
 // node 환경엔 localStorage가 없다 — 최소 구현으로 대체
 beforeEach(() => {
@@ -32,6 +33,22 @@ describe('스킨 목록과 코인 규칙', () => {
   it('id는 종류 안에서 겹치지 않는다', () => {
     expect(new Set(HULLS.map(h => h.id)).size).toBe(HULLS.length)
     expect(new Set(BLADES.map(b => b.id)).size).toBe(BLADES.length)
+    expect(new Set(BOATS.map(b => b.id)).size).toBe(BOATS.length)
+  })
+
+  it('보트 모양은 boats.ts의 모양 전부다 — 첫째는 무료인 레이싱 셸, 나머지는 값이 오르는 순서', () => {
+    expect(BOATS.map(b => b.id)).toEqual([...BOAT_SHAPES])
+    expect(BOATS[0]).toMatchObject({ id: 'shell', cost: 0 })
+    const costs = BOATS.map(b => b.cost)
+    expect(costs.slice(1).every(c => c > 0)).toBe(true)
+    expect([...costs].sort((a, b) => a - b)).toEqual(costs)
+    expect(new Set(BOATS.map(b => b.label)).size).toBe(BOATS.length)
+  })
+
+  it('선체 색은 값이 오르는 순서로 늘어서 있다', () => {
+    const costs = HULLS.map(h => h.cost)
+    expect([...costs].sort((a, b) => a - b)).toEqual(costs)
+    expect(new Set(HULLS.map(h => h.hull)).size).toBe(HULLS.length)
   })
 
   it('콤보 코인 표는 콤보 단계와 같은 지점에 있고, 100m당 1코인, 출석 보너스는 10/일·최대 50', () => {
@@ -45,7 +62,7 @@ describe('스킨 목록과 코인 규칙', () => {
 describe('빈 지갑과 저장/불러오기', () => {
   it('emptyWallet은 코인 0, 기본 스킨만 해금, 출석 없음', () => {
     expect(emptyWallet()).toEqual({
-      coins: 0, earned: 0, unlocked: ['hull:navy', 'blade:white'], hull: 'navy', blade: 'white', lastDay: null, streak: 0,
+      coins: 0, earned: 0, unlocked: ['hull:navy', 'blade:white'], hull: 'navy', blade: 'white', shape: 'shell', lastDay: null, streak: 0,
     })
     // 매번 새 객체
     expect(emptyWallet()).not.toBe(emptyWallet())
@@ -141,7 +158,75 @@ describe('구매와 선택', () => {
   })
 })
 
+describe('보트 모양 사기와 고르기', () => {
+  it('예전 지갑(모양 없음)과 모르는 모양은 레이싱 셸로 읽고, 저장한 모양은 그대로 읽는다', () => {
+    localStorage.setItem(WALLET_KEY, JSON.stringify({ coins: 40, earned: 90, unlocked: ['hull:navy', 'blade:white'], hull: 'navy', blade: 'white', lastDay: null, streak: 0 }))
+    expect(loadWallet()).toMatchObject({ coins: 40, shape: 'shell' })
+    localStorage.setItem(WALLET_KEY, JSON.stringify({ ...emptyWallet(), shape: 'submarine' }))
+    expect(loadWallet().shape).toBe('shell')
+    localStorage.setItem(WALLET_KEY, JSON.stringify({ ...emptyWallet(), shape: 42 }))
+    expect(loadWallet().shape).toBe('shell')
+    const duck = wallet({ unlocked: ['hull:navy', 'blade:white', 'shape:duck'], shape: 'duck' })
+    saveWallet(duck)
+    expect(loadWallet()).toEqual(duck)
+  })
+
+  it('레이싱 셸은 해금 기록이 없어도 늘 열려 있다 — 예전 지갑에서도 고를 수 있다', () => {
+    const w = wallet()
+    expect(w.unlocked).not.toContain('shape:shell')
+    expect(isUnlocked(w, 'shape', 'shell')).toBe(true)
+    expect(isUnlocked(w, 'shape', 'duck')).toBe(false)
+    expect(isUnlocked(w, 'shape', 'nope')).toBe(false)
+  })
+
+  it('코인이 모자라면 못 사고, 되면 값을 빼고 해금한 뒤 바로 그 보트를 탄다', () => {
+    const duck = BOATS.find(b => b.id === 'duck')!
+    expect(buySkin(wallet({ coins: duck.cost - 1 }), 'shape', 'duck')).toBeNull()
+    const w = wallet({ coins: duck.cost + 30, hull: 'navy' })
+    const next = buySkin(w, 'shape', 'duck')!
+    expect(next).toMatchObject({ coins: 30, shape: 'duck', hull: 'navy', blade: 'white' })
+    expect(next.unlocked).toContain(skinKey('shape', 'duck'))
+    expect(w.shape).toBe('shell')   // 원본은 그대로
+  })
+
+  it('산 보트와 셸 사이는 코인 없이 오간다', () => {
+    const owned = wallet({ coins: 5, unlocked: ['hull:navy', 'blade:white', 'shape:dragon'], shape: 'dragon' })
+    const back = buySkin(owned, 'shape', 'shell')!
+    expect(back).toMatchObject({ coins: 5, shape: 'shell' })
+    expect(back.unlocked).toEqual(owned.unlocked)   // 셸은 기록하지 않는다
+    expect(buySkin(back, 'shape', 'dragon')).toMatchObject({ coins: 5, shape: 'dragon' })
+  })
+
+  it('잠긴 모양·모르는 모양은 고를 수 없다 — 색 id를 모양에 써도 없다', () => {
+    const w = wallet({ coins: 9999 })
+    expect(selectSkin(w, 'shape', 'viking')).toBe(w)
+    expect(selectSkin(w, 'shape', 'nope')).toBe(w)
+    expect(buySkin(w, 'shape', 'navy')).toBeNull()
+    expect(buySkin(w, 'hull', 'duck')).toBeNull()
+  })
+
+  it('모양을 바꿔도 색은 그대로고, 색을 바꿔도 모양은 그대로다', () => {
+    let w = wallet({ coins: 9999 })
+    w = buySkin(w, 'shape', 'swan')!
+    w = buySkin(w, 'hull', 'pearl')!
+    w = buySkin(w, 'blade', 'teal')!
+    expect(w).toMatchObject({ shape: 'swan', hull: 'pearl', blade: 'teal' })
+    const swan = BOATS.find(b => b.id === 'swan')!, pearl = HULLS.find(h => h.id === 'pearl')!, teal = BLADES.find(b => b.id === 'teal')!
+    expect(w.coins).toBe(9999 - swan.cost - pearl.cost - teal.cost)
+  })
+})
+
 describe('playerRigColors', () => {
+  it('고른 보트 모양을 리그에 넘긴다 — 셸이면 적지 않아 기본 색과 똑같다', () => {
+    const duck = playerRigColors({ hull: 'lemon', blade: 'white', shape: 'duck' }, COLORS_PLAYER)
+    const lemon = HULLS.find(h => h.id === 'lemon')!
+    expect(duck).toEqual({ ...COLORS_PLAYER, hull: lemon.hull, trim: lemon.trim, shape: 'duck' })
+    const shell = playerRigColors({ hull: 'navy', blade: 'white', shape: 'shell' }, COLORS_PLAYER)
+    expect('shape' in shell).toBe(false)
+    expect('shape' in playerRigColors({ hull: 'navy', blade: 'white', shape: 'nope' }, COLORS_PLAYER)).toBe(false)
+    expect('shape' in playerRigColors({ hull: 'navy', blade: 'white' }, COLORS_PLAYER)).toBe(false)
+  })
+
   it('선택한 선체(hull·trim)와 노(blade·oar)만 덮고 나머지 색은 base 그대로', () => {
     const colors = playerRigColors({ hull: 'coral', blade: 'teal' }, COLORS_PLAYER)
     const coral = HULLS.find(h => h.id === 'coral')!

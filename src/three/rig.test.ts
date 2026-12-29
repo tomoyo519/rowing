@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { describe, it, expect } from 'vitest'
 import {
-  Rig, COLORS_PLAYER, DIMS, RACING_HULL_LENGTH, createRacingHullGeometry,
+  Rig, COLORS_PLAYER, COLORS_PACE, COLORS_RIVALS, DIMS, RACING_HULL_LENGTH, createRacingHullGeometry,
 } from './rig'
+import { BOAT_SHAPES, HULL_SPECS } from './boats'
 import { StrokeEngine } from '../game/stroke'
 
 /** 사이클 전체에 걸쳐 자세를 뽑는다 */
@@ -402,5 +403,96 @@ describe('정교한 레이싱 셸 모델', () => {
     expect(visualRoot!.rotation.x).toBeCloseTo(-0.07)
     expect(puddleRoot!.rotation.x).toBe(0)
     expect(puddleRoot!.rotation.y).toBe(0)
+  })
+})
+
+describe('보트 모양', () => {
+  const meshes = (rig: Rig) => {
+    const out: THREE.Mesh[] = []
+    rig.group.traverse(o => { if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh) })
+    return out
+  }
+  const bounds = (rig: Rig) => new THREE.Box3().setFromObject(rig.group)
+
+  it.each(BOAT_SHAPES)('%s: 어느 보트에 타도 젓는 동작은 똑같다 — 관절·손잡이·블레이드가 셸과 같은 자리다', shape => {
+    const shell = new Rig(COLORS_PLAYER)
+    const boat = new Rig({ ...COLORS_PLAYER, shape })
+    for (const { pose } of posesAcrossCycle(26, 24)) {
+      shell.apply(pose, 1 / 60, 4)
+      boat.apply(pose, 1 / 60, 4)
+      const a = shell.joints, b = boat.joints
+      const pairs: [THREE.Vector3, THREE.Vector3][] = [
+        [a.hip, b.hip], [a.shoulder, b.shoulder], [a.head, b.head],
+        [a.foot[0]!, b.foot[0]!], [a.knee[1]!, b.knee[1]!], [a.handle[0]!, b.handle[0]!], [a.blade[1]!, b.blade[1]!],
+      ]
+      for (const [x, y] of pairs) expect(x.distanceTo(y)).toBeLessThan(1e-9)
+    }
+  })
+
+  it('모양을 적지 않으면 레이싱 셸이다', () => {
+    const size = (rig: Rig) => bounds(rig).getSize(new THREE.Vector3())
+    const plain = size(new Rig(COLORS_PLAYER))
+    const shell = size(new Rig({ ...COLORS_PLAYER, shape: 'shell' }))
+    expect(shell.distanceTo(plain)).toBeLessThan(1e-9)
+    expect(meshes(new Rig({ ...COLORS_PLAYER, shape: 'shell' })).length).toBe(meshes(new Rig(COLORS_PLAYER)).length)
+  })
+
+  it('열린 보트는 치수대로 놓인다 — 셸보다 넓고, 용골은 물에 잠긴다', () => {
+    const hullBox = (rig: Rig) => new THREE.Box3().setFromObject(rig.group.getObjectByName('hull')!)
+    const shell = hullBox(new Rig(COLORS_PLAYER))
+    expect(shell.max.x - shell.min.x).toBeCloseTo(RACING_HULL_LENGTH, 5)
+    for (const shape of BOAT_SHAPES) {
+      if (shape === 'shell') continue
+      const spec = HULL_SPECS[shape]
+      const box = hullBox(new Rig({ ...COLORS_PLAYER, shape }))
+      // 선체 메시에는 목·꼬리처럼 선체 색인 장식도 들어 있어 길이가 조금 더 나갈 수 있다
+      expect(box.max.x - box.min.x).toBeGreaterThanOrEqual(spec.length - 1e-6)
+      expect(box.max.x - box.min.x).toBeLessThan(spec.length + 1.2)
+      expect(box.max.z - box.min.z).toBeGreaterThan((shell.max.z - shell.min.z) * 1.5)
+      expect(box.min.y).toBeLessThan(-0.03)
+      expect(box.min.y).toBeGreaterThan(-0.2)
+      // 사람 자리(x≈0)가 선체 안에 있다
+      expect(box.min.x).toBeLessThan(-1.5)
+      expect(box.max.x).toBeGreaterThan(1.5)
+    }
+  })
+
+  it('열린 보트는 선체·테·장식 세 메시다 — 셸의 선체 부품(다섯)보다 드로우콜이 늘지 않는다', () => {
+    const shell = meshes(new Rig(COLORS_PLAYER)).length
+    for (const shape of BOAT_SHAPES) {
+      if (shape === 'shell') continue
+      expect(meshes(new Rig({ ...COLORS_PLAYER, shape })).length).toBeLessThanOrEqual(shell)
+    }
+  })
+
+  it('반투명 보트(페이스 보트·고스트)도 선체와 장식까지 같은 투명도다', () => {
+    const rig = new Rig({ ...COLORS_PACE, shape: 'duck' }, 0.5)
+    const opacities = () => meshes(rig)
+      .filter(m => m.visible && m.parent?.visible !== false)
+      .map(m => m.material as THREE.MeshStandardMaterial)
+      .filter(m => m.type === 'MeshStandardMaterial' || m.type === 'MeshPhysicalMaterial')
+    for (const m of opacities()) {
+      expect(m.transparent).toBe(true)
+      expect(m.opacity).toBeCloseTo(0.5)
+    }
+    rig.setOpacity(1)
+    for (const m of opacities()) expect(m.opacity).toBe(1)
+  })
+
+  it('장식의 정해진 색(부리·눈·방패)은 선체 색을 바꿔도 그대로다', () => {
+    const detailOf = (hull: string) => meshes(new Rig({ ...COLORS_PLAYER, hull, shape: 'duck' }))
+      .find(m => (m.material as THREE.MeshStandardMaterial).vertexColors)!
+    const a = detailOf('#112b40'), b = detailOf('#f0c030')
+    expect(a).toBeDefined()
+    expect((a.material as THREE.MeshStandardMaterial).color.getHexString()).toBe('ffffff')
+    expect(Array.from(a.geometry.getAttribute('color').array)).toEqual(Array.from(b.geometry.getAttribute('color').array))
+  })
+
+  it('라이벌 둘은 서로 다른 보트를 탄다 — 플레이어 기본(셸)·페이스 보트(셸)와도 다르다', () => {
+    const shapes = COLORS_RIVALS.map(c => c.shape)
+    expect(shapes.every(s => s && s !== 'shell')).toBe(true)
+    expect(new Set(shapes).size).toBe(COLORS_RIVALS.length)
+    expect(COLORS_PLAYER.shape).toBeUndefined()
+    expect(COLORS_PACE.shape).toBeUndefined()
   })
 })

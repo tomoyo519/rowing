@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { carbonMaps } from './textures'
+import { createBoatModel, gunwaleAt, HULL_SPECS, type BoatShape } from './boats'
 
 /** 노 퍼들(수면의 소용돌이 원반)의 최대 투명도 */
 const PUDDLE_OPACITY = 0.26
@@ -334,6 +335,8 @@ export interface RigColors {
   cap?: string
   oar: string
   blade: string
+  /** 보트 모양 (boats.ts). 없으면 레이싱 셸 */
+  shape?: BoatShape
 }
 
 export const COLORS_PLAYER: RigColors = {
@@ -349,15 +352,16 @@ export const COLORS_PACE: RigColors = {
 /**
  * 추월 레이스의 라이벌 — 두 벌을 번갈아 쓴다 (추월당한 배가 뒤로 멀어지는 동안 다음 라이벌이 앞에 선다).
  * 진홍과 보라: 플레이어의 흰색·페이스 보트의 회색과 겹치지 않는다.
+ * 배 모양도 다르다 — 진홍은 용선, 보라는 바이킹선이라 멀리서 실루엣만으로도 누구인지 안다.
  */
 export const COLORS_RIVALS: RigColors[] = [
   {
     hull: '#8e1d2c', trim: '#f2d6c4', jersey: '#e2475a', shorts: '#3a1a22', skin: '#d9a378',
-    hair: '#1b1410', oar: '#2a1b1e', blade: '#e2475a',
+    hair: '#1b1410', oar: '#2a1b1e', blade: '#e2475a', shape: 'dragon',
   },
   {
     hull: '#3b2a6e', trim: '#ded7f5', jersey: '#8f7bea', shorts: '#241a44', skin: '#f0c9a8',
-    hair: '#5a3b22', cap: '#3b2a6e', oar: '#221a3a', blade: '#8f7bea',
+    hair: '#5a3b22', cap: '#3b2a6e', oar: '#221a3a', blade: '#8f7bea', shape: 'viking',
   },
 ]
 
@@ -505,26 +509,49 @@ export class Rig {
     const metal = this.mat('#4a545f', { metalness: 0.45, roughness: 0.38 })
 
     // ── 선체 ────────────────────────────────────────────────
-    this.hull = this.shadowed(new THREE.Mesh(createRacingHullGeometry(), hullMat), true)
-    this.hull.position.set(0.1, 0.02, 0)
-    g.add(this.hull)
+    // 사람·시트·발판·노받이의 자리는 어느 보트나 같다. 셸이 아니면 열린 선체와 장식을 대신 얹는다.
+    const open = c.shape && c.shape !== 'shell' ? c.shape : null
+    if (open) {
+      const model = createBoatModel(open)
+      // 칠한 나무·FRP — 탄소섬유 결(노멀맵)은 셸에만 쓴다
+      const paint = this.physical(c.hull, { roughness: 0.42, metalness: 0.04, clearcoat: 0.7, clearcoatRoughness: 0.28 })
+      this.hull = this.shadowed(new THREE.Mesh(model.hull, paint), true)
+      this.hull.name = 'hull'
+      g.add(this.hull)
+      if (model.trim) g.add(this.shadowed(new THREE.Mesh(model.trim, this.mat(c.trim, { roughness: 0.4 })), true))
+      if (model.detail) {
+        g.add(this.shadowed(new THREE.Mesh(model.detail, this.mat('#ffffff', { vertexColors: true, roughness: 0.6 })), true))
+      }
+    } else {
+      this.hull = this.shadowed(new THREE.Mesh(createRacingHullGeometry(), hullMat), true)
+      this.hull.name = 'hull'
+      this.hull.position.set(0.1, 0.02, 0)
+      g.add(this.hull)
 
-    // 밝은 중앙 데크와 어두운 콕핏이 길고 얇은 레이싱 셸의 형태를 읽히게 한다.
-    const deckGeo = new THREE.CapsuleGeometry(0.075, 7.0, 3, 12)
-    deckGeo.rotateZ(Math.PI / 2)
-    deckGeo.scale(1, 0.18, 1)
-    const deck = new THREE.Mesh(deckGeo, this.mat(c.trim, { roughness: 0.34 }))
-    deck.position.set(0.12, 0.151, 0)
-    deck.receiveShadow = true
-    g.add(deck)
+      // 밝은 중앙 데크와 어두운 콕핏이 길고 얇은 레이싱 셸의 형태를 읽히게 한다.
+      const deckGeo = new THREE.CapsuleGeometry(0.075, 7.0, 3, 12)
+      deckGeo.rotateZ(Math.PI / 2)
+      deckGeo.scale(1, 0.18, 1)
+      const deck = new THREE.Mesh(deckGeo, this.mat(c.trim, { roughness: 0.34 }))
+      deck.position.set(0.12, 0.151, 0)
+      deck.receiveShadow = true
+      g.add(deck)
 
-    const cockpitGeo = new THREE.CapsuleGeometry(0.14, 0.72, 3, 10)
-    cockpitGeo.rotateZ(Math.PI / 2)
-    cockpitGeo.scale(1, 0.18, 1)
-    const cockpit = new THREE.Mesh(cockpitGeo, this.mat('#101820', { roughness: 0.7 }))
-    cockpit.position.set(-0.08, 0.174, 0)
-    cockpit.receiveShadow = true
-    g.add(cockpit)
+      const cockpitGeo = new THREE.CapsuleGeometry(0.14, 0.72, 3, 10)
+      cockpitGeo.rotateZ(Math.PI / 2)
+      cockpitGeo.scale(1, 0.18, 1)
+      const cockpit = new THREE.Mesh(cockpitGeo, this.mat('#101820', { roughness: 0.7 }))
+      cockpit.position.set(-0.08, 0.174, 0)
+      cockpit.receiveShadow = true
+      g.add(cockpit)
+
+      // 뱃머리 볼과 선미의 핀(스케그)
+      const bowBall = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), this.mat('#f4f7f8'))
+      bowBall.position.set(0.1 + RACING_HULL_LENGTH / 2 + 0.02, 0.055, 0)
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.014), hullMat)
+      fin.position.set(-2.6, -0.04, 0)
+      g.add(bowBall, fin)
+    }
 
     // 시트가 구르는 슬라이드 레일 두 줄
     for (const side of [1, -1]) {
@@ -532,13 +559,6 @@ export class Rig {
       rail.position.set(-0.04, 0.19, side * 0.11)
       g.add(rail)
     }
-
-    // 뱃머리 볼과 선미의 핀(스케그)
-    const bowBall = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), this.mat('#f4f7f8'))
-    bowBall.position.set(0.1 + RACING_HULL_LENGTH / 2 + 0.02, 0.055, 0)
-    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.014), hullMat)
-    fin.position.set(-2.6, -0.04, 0)
-    g.add(bowBall, fin)
 
     // 발판
     const stretcher = new THREE.Mesh(
@@ -549,14 +569,17 @@ export class Rig {
     g.add(stretcher)
 
     // 삼각형 윙 리거 — 한 줄 막대보다 실제 스컬의 구조와 폭이 잘 보인다.
+    // 셸은 선체 중심에서, 열린 보트는 뱃전에서 뻗는다 (선체 옆판을 뚫고 나오지 않게).
+    const riggerFoot = (x: number, side: number) => {
+      if (!open) return new THREE.Vector3(x, 0.22, side * 0.15)
+      const spec = HULL_SPECS[open]
+      const rim = gunwaleAt(spec, x)
+      return new THREE.Vector3(x, rim.y + 0.01, side * (rim.halfWidth - spec.wall * 0.5))
+    }
     for (const side of [1, -1]) {
       const lock = new THREE.Vector3(LOCK.x, LOCK.y + side * LOCK_RISE, side * LOCK.z)
-      const front = cylinderBetween(
-        new THREE.Vector3(0.12, 0.22, side * 0.15), lock, 0.018, metal,
-      )
-      const rear = cylinderBetween(
-        new THREE.Vector3(-0.69, 0.22, side * 0.15), lock, 0.018, metal,
-      )
+      const front = cylinderBetween(riggerFoot(0.12, side), lock, 0.018, metal)
+      const rear = cylinderBetween(riggerFoot(-0.69, side), lock, 0.018, metal)
       const oarlock = new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.012, 6, 12), metal)
       oarlock.rotation.x = Math.PI / 2
       oarlock.position.copy(lock)

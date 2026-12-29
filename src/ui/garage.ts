@@ -5,7 +5,8 @@ import {
   type DailyChallenge, type LeaderboardEntry,
 } from '../game/daily'
 import { fetchSharedGhost, sharedGhostIdFromUrl, type SharedGhost } from '../game/friendGhost'
-import { BLADES, HULLS, buySkin, isUnlocked, loadWallet, saveWallet, type WalletState } from '../game/wallet'
+import { BLADES, BOATS, HULLS, buySkin, isUnlocked, loadWallet, saveWallet, type SkinKind, type WalletState } from '../game/wallet'
+import type { BoatShape } from '../three/boats'
 import { DEFAULT_MAX_HR, loadMaxHr, MAX_HR_MAX, MAX_HR_MIN, saveMaxHr, targetZoneForTier, ZONE_LABELS } from '../game/hrZone'
 import { formatSplitShort } from '../game/physics'
 import { escapeHtml } from './charts'
@@ -109,26 +110,47 @@ function renderTop(hooks: SelectHooks) {
 }
 
 // ── 내 보트·별명·최대 심박 ─────────────────────────────────
+/**
+ * 보트 모양의 옆모습 (뱃머리가 오른쪽). 32×20 칸에 그린 한 줄짜리 실루엣 — 글자색을 따른다.
+ * 실제 모델은 three/boats.ts가 만든다. 여기는 고르는 버튼의 그림일 뿐이다.
+ */
+const BOAT_ICONS: Record<BoatShape, string> = {
+  shell: '<path d="M1 12.2h30q-15 4.6-30 0z"/><path d="M12.6 12.2l2.4-4.4h2l2.4 4.4z" opacity=".55"/>',
+  skiff: '<path d="M3 8.4l2.2 7.2q10.8 1.6 20.6 0L30.6 7.2Q17 10.8 3 8.4z"/>',
+  duck: '<path d="M2.4 10.2h22.8v.8q-.6 5-5.6 5H8q-5 0-5.6-5.8z"/><path d="M2.6 10.6L.8 6.4l5 3.8z"/><path d="M20.4 10.6V6h4.2v4.6z"/><circle cx="23.4" cy="4.6" r="3.3"/><path d="M26 3.6l4.8 2-4.6 1.2z"/>',
+  swan: '<path d="M2.2 10.6h21.6q-.4 5-5.4 5.4H8q-5.2-.2-5.8-5.4z"/><path d="M2.4 11L1 6.6l5.4 3.8z"/><path d="M21.6 11.4C28.4 10 20.4 3.4 26 3.2" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><circle cx="26.4" cy="3.3" r="1.8"/><path d="M27.6 2.3l3.6 1.5-3.4.9z"/>',
+  gondola: '<path d="M1 6.4q1.6 6.6 8 7.4 7 .9 14 0 5.4-.8 6-8.8h1.6V2.6h-3.2q.2 8-5 8.8-6.6.9-13.2 0Q3.6 10.6 2.4 6z"/>',
+  viking: '<path d="M2 4.4q-.6 8.2 6 10.6 8 1.4 16 0 6-2.2 6-10.4-.1-3-2.6-2.8-1.7.3-1.3 2 .3 1 1.4.8-.1 5.6-4.5 7.2-7 1.2-14 0Q4.2 10.2 4.2 5.8q1-.1 1.2-1 .2-1.4-1.2-1.7Q2.2 2.9 2 4.4z"/><circle cx="11" cy="11" r="1.5" opacity=".55"/><circle cx="16" cy="11.4" r="1.5" opacity=".55"/><circle cx="21" cy="11" r="1.5" opacity=".55"/>',
+  dragon: '<path d="M1.4 5.2q-.4 7.6 5.6 9 9 1.3 18 0 3.6-.8 4.2-5.2l2.4-1.2-.4-1.6-2.2.2-.8-2-1.2 1.8q-1.6.6-1.6 2.6-.2 2.4-2 2.8-8.4 1.2-16.8 0Q3.6 11 3.6 7.4l1.6-2.6z"/><path d="M27 3.6l1.6-2 .2 2.2z"/>',
+}
+
+function boatIcon(shape: BoatShape) {
+  return `<i class="boat-ic" aria-hidden="true"><svg viewBox="0 0 32 20" fill="currentColor">${BOAT_ICONS[shape]}</svg></i>`
+}
+
 function renderGarage() {
   const host = $('garage')
   if (!host) return
   const w = loadWallet()
   const maxHr = loadMaxHr()
-  const swatch = (kind: 'hull' | 'blade', id: string, label: string, cost: number, color: string, selected: boolean) => {
+  /** icon은 색 견본(동그라미)이거나 보트 실루엣 */
+  const swatch = (kind: SkinKind, id: string, label: string, cost: number, icon: string, selected: boolean) => {
     const owned = isUnlocked(w, kind, id)
     const affordable = w.coins >= cost
     return `<button class="skin${selected ? ' sel' : ''}${owned ? '' : ' locked'}" type="button" data-kind="${kind}" data-id="${id}"
       aria-pressed="${selected}" ${!owned && !affordable ? 'disabled' : ''} title="${escapeHtml(label)}">
-      <i style="background:${color}"></i><b>${escapeHtml(label)}</b><span>${owned ? (selected ? '사용 중' : '보유') : `${cost} 코인`}</span></button>`
+      ${icon}<b>${escapeHtml(label)}</b><span>${owned ? (selected ? '사용 중' : '보유') : `${cost} 코인`}</span></button>`
   }
+  const dot = (color: string) => `<i style="background:${color}"></i>`
   host.innerHTML = `
   <div class="garage-head">
     <h2>내 보트</h2>
     <div class="garage-wallet"><span class="coin-ic">●</span><b class="num" id="garage-coins">${w.coins}</b> 코인${w.streak >= 2 ? ` · 연속 ${w.streak}일` : ''}</div>
   </div>
-  <p class="tier-hint garage-hint">완주·거리·콤보·파워 구간·백조·심박 부스트로 코인을 모아 색을 삽니다. 궂은 날(비·눈·바람)과 무지개는 코인이 더 붙어요.</p>
-  <div class="skin-row" role="group" aria-label="선체 색">${HULLS.map(h => swatch('hull', h.id, h.label, h.cost, h.hull, w.hull === h.id)).join('')}</div>
-  <div class="skin-row" role="group" aria-label="노 색">${BLADES.map(b => swatch('blade', b.id, b.label, b.cost, b.blade, w.blade === b.id)).join('')}</div>
+  <p class="tier-hint garage-hint">완주·거리·콤보·파워 구간·떼 건너기·심박 부스트로 코인을 모아 보트 모양과 색을 삽니다. 모양은 겉모습만 다르고 빠르기는 같아요. 궂은 날(비·눈·바람)과 무지개는 코인이 더 붙어요.</p>
+  <div class="skin-row" role="group" aria-label="보트 모양">${BOATS.map(b => swatch('shape', b.id, b.label, b.cost, boatIcon(b.id), w.shape === b.id)).join('')}</div>
+  <div class="skin-row" role="group" aria-label="선체 색">${HULLS.map(h => swatch('hull', h.id, h.label, h.cost, dot(h.hull), w.hull === h.id)).join('')}</div>
+  <div class="skin-row" role="group" aria-label="노 색">${BLADES.map(b => swatch('blade', b.id, b.label, b.cost, dot(b.blade), w.blade === b.id)).join('')}</div>
   <div class="garage-fields">
     <label class="field"><span>별명 <small>순위표·공유 링크에 보입니다</small></span><input id="nick-input" type="text" maxlength="${NICKNAME_MAX}" placeholder="별명" value="${escapeHtml(loadNickname())}" autocomplete="off"></label>
     <label class="field"><span>최대 심박 <small>심박 존 게이지 기준 · 모르면 220 − 나이</small></span><input id="maxhr-input" type="number" inputmode="numeric" min="${MAX_HR_MIN}" max="${MAX_HR_MAX}" value="${maxHr}"></label>
@@ -137,7 +159,7 @@ function renderGarage() {
 
   for (const btn of host.querySelectorAll<HTMLButtonElement>('.skin')) {
     btn.addEventListener('click', () => {
-      const kind = btn.dataset.kind as 'hull' | 'blade'
+      const kind = btn.dataset.kind as SkinKind
       const id = btn.dataset.id!
       const next = buySkin(loadWallet(), kind, id)
       if (!next) return
