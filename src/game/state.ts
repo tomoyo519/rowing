@@ -6,6 +6,7 @@ import type { Course } from './courses'
 import type { RowerSample } from '../types'
 import type { GhostTrack } from './ghost'
 import { isScaled, paceUnit } from './paceScale'
+import { GAUGE_TOLERANCE } from './paceGauge'
 import {
   RivalChase, SharkChase, type GameModeId, type ModeEvent, type RivalView, type SharkView,
 } from './modes'
@@ -980,6 +981,21 @@ export class Session {
     return intensityAt(this.course.profile, this.elapsed)
   }
 
+  /**
+   * 페이스 보트와의 차이가 벌어지는 속도 (화면 눈금 m/s).
+   * 가운데 막대의 허용 범위(±GAUGE_TOLERANCE초 × paceUnit) 안에서 타면 0이다 — 막대가 "목표 페이스 유지 중"이라고 하는 동안
+   * 페이스 보트는 옆에 그대로 있고, 범위를 벗어난 만큼만 벌어진다 (범위 끝에서 끊기지 않게 초과분만 센다).
+   */
+  private leadRate(v: number): number {
+    const pace = this.paceSpeed
+    if (!(pace > 0)) return v - pace
+    const tol = GAUGE_TOLERANCE * paceUnit(this.baseSplit)
+    const target = speedToSplit(pace)
+    const fastEdge = splitToSpeed(Math.max(1, target - tol))
+    const slowEdge = splitToSpeed(target + tol)
+    return v > fastEdge ? v - fastEdge : v < slowEdge ? v - slowEdge : 0
+  }
+
   /** 지금 구간에서 페이스 보트가 내야 할 속도 (m/s) */
   private paceTarget(): number {
     return splitToSpeed(this.baseSplit) * this.intensity
@@ -1150,7 +1166,7 @@ export class Session {
     this.refreshScale()
     const k = this.paceScale
     this.chaseDistance += k * v * dt
-    this.lead += k * (v - this.paceSpeed) * dt
+    this.lead += k * this.leadRate(v) * dt
     this.paceDistance = this.boat.distance - this.lead
     // 상어·라이벌은 페이스 보트와 같은 목표 속도를 기준으로, 내 화면 속도 적분 거리를 쫓는다 — 구간 강도가 그대로 먹는다
     if (this.shark) this.modeEvents.push(...this.shark.update(dt, this.elapsed, k * this.paceTarget(), this.chaseDistance))

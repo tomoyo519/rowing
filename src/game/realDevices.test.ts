@@ -320,7 +320,8 @@ describe('EXCIDER ER 흉내 (스트로크 필드 없음 · 페이스가 거리�
       it('맞춤은 따라오기까지 켠다 — 쉬었다 와도 페이스 보트는 한 화면(90m) 안으로 돌아온다', () => {
         const follow = ride(spec.make(), spec.hz, 15, true, EXCIDER_SPEED, EXCIDER_SPM, x => { x.autoPaceAt = AUTO_PACE_AT_SEC; x.followPace = true })
         // 목표는 화면 페이스를 따라온다 (끝날 무렵 기기 페이스는 5:20)
-        expect(Math.abs(follow.s.baseSplit - exciderPace(890))).toBeLessThan(25)
+        // 허용 범위(이 목표에선 ±4초) 안에서는 벌어지지 않으니 따라오기도 그만큼 늦게 다시 잰다
+        expect(Math.abs(follow.s.baseSplit - exciderPace(890))).toBeLessThan(30)
         const after = follow.s.track.filter(r => r.t >= AUTO_PACE_AT_SEC + 5)
         // 가운데 20초 쉬는 동안만 잠깐 벌어진다 (약 100m) — 다시 젓기 시작하면 10초쯤 뒤 옆으로 온다
         expect(Math.max(...after.map(r => Math.abs(r.gap)))).toBeLessThan(200)

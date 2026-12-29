@@ -395,6 +395,13 @@ export class RaceHud {
     this.setClass('seg-int', `int-chip ${bucket(m.intensity)}`)
     this.setText('seg-int-b', `${Math.round(m.intensity * 100)}%`)
     if (m.step.label !== this.lastStepLabel) {
+      // 타는 중에 구간이 넘어가면 카드를 번쩍인다 (첫 구간은 제외)
+      if (this.lastStepLabel !== null) {
+        const card = $('seg-card')
+        card.classList.remove('flip')
+        void card.offsetWidth
+        card.classList.add('flip')
+      }
       this.lastStepLabel = m.step.label
       this.stepTotal = m.step.remaining ?? 0
     }

@@ -20,6 +20,7 @@ export class FeedbackModal {
   private root: HTMLElement
   private card: HTMLElement
   private bar: HTMLElement
+  private fx: HTMLElement
   private closeTimer: number | null = null
   private outTimer: number | null = null
 
@@ -27,6 +28,7 @@ export class FeedbackModal {
     this.root = document.getElementById('feedback')!
     this.card = document.getElementById('fb-card')!
     this.bar = document.getElementById('fb-bar')!
+    this.fx = document.getElementById('fb-fx')!
     // 탭하면 바로 닫힌다 (읽었으면 굳이 기다릴 필요 없음)
     this.card.addEventListener('click', () => this.hide())
   }
@@ -68,6 +70,10 @@ export class FeedbackModal {
 
     this.card.className = `fb-card ${fb.tone}`
     this.root.classList.add('on')
+    // 화면 효과는 뜰 때마다 처음부터 다시 돈다
+    this.fx.className = `fb-fx ${fb.tone}`
+    void this.fx.offsetWidth
+    this.fx.classList.add('go')
 
     // 남은 시간을 바로 보여준다 — 언제 닫힐지 알 수 있게
     this.bar.style.transition = 'none'

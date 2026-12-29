@@ -244,6 +244,30 @@ describe('페이스 보트는 화면 페이스를 따른다', () => {
     expect(Math.abs(s.speedDistance - v * 60)).toBeLessThan(4)
   })
 
+  it('가운데 막대의 허용 범위(±2초) 안에서 타면 페이스 보트는 벌어지지 않는다', () => {
+    // 목표 2:15인데 2:17로 꾸준히 탄다 — 막대는 "목표 페이스 유지 중"이다. 예전엔 5분에 16m 뒤처졌다.
+    const { s, clock } = started(steady, 135)
+    row(s, clock, 300, 500 / 137)
+    const m = s.metrics()
+    expect(Math.abs(m.split - 137)).toBeLessThan(1.5)
+    expect(Math.abs(m.gap)).toBeLessThan(2)
+  })
+
+  it('허용 범위를 벗어나면 벗어난 만큼만 벌어진다', () => {
+    // 목표 2:15, 2:25로 탄다: 범위 끝(2:17)보다 느린 만큼만 뒤처진다
+    const { s, clock } = started(steady, 135)
+    row(s, clock, 120, 500 / 145)
+    const expected = (500 / 145 - 500 / 137) * 120      // ≈ −24m
+    expect(Math.abs(s.metrics().gap - expected)).toBeLessThan(3)
+  })
+
+  it('목표가 8:00인 기기에서는 허용 범위가 ±8초다 — 8:07로 타도 페이스 보트는 옆에 있다', () => {
+    const { s, clock } = started(steady, 480)
+    row(s, clock, 300, 500 / 487)
+    expect(s.metrics().paceUnit).toBe(4)
+    expect(Math.abs(s.metrics().gap)).toBeLessThan(2)
+  })
+
   it('정지 중 값을 붙드는 기기에서 멈췄다 다시 저어도 화면 페이스는 기기 값으로 돌아온다', () => {
     const { s, clock } = started(steady, 135)
     const v = 500 / 135

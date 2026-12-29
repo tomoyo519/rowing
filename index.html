@@ -333,6 +333,15 @@
   .int-chip i { width: 8px; height: 8px; border-radius: 2px; background: var(--int-2); }
   .int-chip.easy i { background: var(--int-1); } .int-chip.hard i { background: var(--int-3); }
   .seg-label { font-size: 17px; font-weight: 750; flex: 1; }
+  /* 구간이 바뀌는 순간: 카드가 강도색 테두리로 번쩍이고 새 구간 이름이 올라온다 */
+  .seg-card.flip { animation: seg-flash 1s ease-out; }
+  @keyframes seg-flash {
+    0% { transform: scale(1.06); box-shadow: var(--glass-hi), 0 0 0 3px var(--int-3); }
+    35% { transform: none; }
+    100% { transform: none; box-shadow: var(--glass-hi), 0 0 0 16px rgba(240,133,26,0); }
+  }
+  .seg-card.flip .seg-label { animation: seg-label-in .45s cubic-bezier(.2,.9,.3,1); }
+  @keyframes seg-label-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
   .seg-rem { font-size: 13px; color: var(--ink-2); }
   .seg-rem:empty { display: none; }
   .target-main { display: flex; align-items: baseline; }
@@ -565,17 +574,36 @@
     border: 1px solid rgba(255,255,255,.12); border-top: 4px solid var(--tone);
     border-radius: 18px; padding: 16px 22px 0;
     box-shadow: 0 24px 70px rgba(0,0,0,.55);
-    animation: fb-in .3s cubic-bezier(.2,.9,.3,1);
-    overflow: hidden;
+    animation: fb-in .5s cubic-bezier(.2,.9,.3,1);
+    overflow: hidden; position: relative;
   }
-  @keyframes fb-in { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
+  @keyframes fb-in {
+    0% { opacity: 0; transform: translateY(-28px) scale(.9); }
+    60% { opacity: 1; transform: translateY(3px) scale(1.02); }
+    100% { opacity: 1; transform: none; }
+  }
+  /* 체크포인트 순간의 화면 효과 — 톤 색 빛이 가장자리에서 번쩍이고 띠가 화면을 가로지른다 (블러 없이 transform·opacity만) */
+  .fb-fx { --tone: #7fa8c4; position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .fb-fx::before, .fb-fx::after { content: ''; position: absolute; opacity: 0; }
+  .fb-fx::before { inset: 0; box-shadow: inset 0 0 110px 22px var(--tone); }
+  .fb-fx::after { top: 0; bottom: 0; left: 0; width: 38%; background: linear-gradient(90deg, transparent, var(--tone), transparent); transform: translateX(-130%) skewX(-16deg); }
+  .fb-fx.go::before { animation: fb-glow 1.2s ease-out; }
+  .fb-fx.go::after { animation: fb-sweep .9s cubic-bezier(.3,.6,.3,1); }
+  @keyframes fb-glow { 0% { opacity: 0; } 18% { opacity: .8; } 100% { opacity: 0; } }
+  @keyframes fb-sweep { 0% { opacity: 0; transform: translateX(-130%) skewX(-16deg); } 20% { opacity: .32; } 100% { opacity: 0; transform: translateX(330%) skewX(-16deg); } }
+  .fb-icon { animation: fb-pop .5s .08s cubic-bezier(.2,.9,.3,1) both; }
+  .fb-hero b { transform-origin: left bottom; animation: fb-pop .55s .14s cubic-bezier(.2,.9,.3,1) both; }
+  @keyframes fb-pop { 0% { opacity: 0; transform: scale(.55); } 65% { opacity: 1; transform: scale(1.14); } 100% { opacity: 1; transform: none; } }
+  .fb-stats .tile { animation: fb-rise .4s cubic-bezier(.2,.9,.3,1) both; }
+  .fb-stats .tile:nth-child(1) { animation-delay: .2s; } .fb-stats .tile:nth-child(2) { animation-delay: .28s; } .fb-stats .tile:nth-child(3) { animation-delay: .36s; }
+  @keyframes fb-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
   .fb-card.out { animation: fb-out .28s ease forwards; }
   @keyframes fb-out { to { opacity: 0; transform: translateY(-8px) scale(.98); } }
-  .fb-card.great  { --tone: #35c2a5; }
-  .fb-card.good   { --tone: #6fd4b8; }
-  .fb-card.onpace { --tone: #7fa8c4; }
-  .fb-card.push   { --tone: #ffb648; }
-  .fb-card.behind { --tone: #ff5a3c; }
+  .fb-card.great, .fb-fx.great  { --tone: #35c2a5; }
+  .fb-card.good, .fb-fx.good   { --tone: #6fd4b8; }
+  .fb-card.onpace, .fb-fx.onpace { --tone: #7fa8c4; }
+  .fb-card.push, .fb-fx.push   { --tone: #ffb648; }
+  .fb-card.behind, .fb-fx.behind { --tone: #ff5a3c; }
   .fb-head { display: flex; align-items: center; gap: 10px; }
   .fb-icon { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.08); color: var(--tone); flex: none; }
   .fb-icon svg { width: 15px; height: 15px; }
@@ -729,7 +757,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     .pace-gauge.enter, .start-hint, .linkbar .dot, .stat.live .heart, .cadence strong.beat, .hero.settle, .pg-target b.settle, .hr-row.live .heart,
-    .cd-wrap.pop .cd-ring circle, .cd-num.pop, .fb-card, .danger-veil, .mode-toast, .gap-chip.score.bump b { animation: none !important; }
+    .cd-wrap.pop .cd-ring circle, .cd-num.pop, .fb-card, .fb-fx::before, .fb-fx::after, .fb-icon, .fb-hero b, .fb-stats .tile, .seg-card.flip, .seg-card.flip .seg-label, .danger-veil, .mode-toast, .gap-chip.score.bump b { animation: none !important; }
     .pg-fill, .seg-bar i, .lv-gain { transition: none; }
     .badge { animation: none; }
   }
@@ -1582,6 +1610,7 @@
     </div>
   </div>
   <div class="fb" id="feedback">
+    <i class="fb-fx" id="fb-fx" aria-hidden="true"></i>
     <div class="fb-card" id="fb-card">
       <div class="fb-head"><span class="fb-icon" id="fb-icon"></span><div class="fb-title" id="fb-title"></div></div>
       <div class="fb-hero num" id="fb-hero"></div>
