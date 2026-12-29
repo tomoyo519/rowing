@@ -689,8 +689,15 @@ function renderPrepPick() {
     b.addEventListener('click', () => { onPick(); savePrepPlan(prepPlan); renderPrepPick() })
     return b
   }
+  // 아령은 스쿼트에 붙는 선택이다 — 켜면 같은 세트를 아령을 들고 한다. 스쿼트가 없으면 고를 수 없다
+  const dumbbellChip = chip('아령 들고', prepPlan.dumbbell === true && prepPlan.squats > 0, () => {
+    const { dumbbell: was, ...rest } = prepPlan
+    prepPlan = was ? rest : { ...rest, dumbbell: true }
+  })
+  dumbbellChip.disabled = prepPlan.squats === 0
+  dumbbellChip.title = '스쿼트를 아령을 가슴 앞에 들고 합니다 (무게는 자세가 무너지지 않는 만큼)'
   $('prep-squats').replaceChildren(...SQUAT_CHOICES.map(n =>
-    chip(n === 0 ? '없음' : `${n}개`, prepPlan.squats === n, () => { prepPlan = { ...prepPlan, squats: n } })))
+    chip(n === 0 ? '없음' : `${n}개`, prepPlan.squats === n, () => { prepPlan = { ...prepPlan, squats: n } })), dumbbellChip)
   $('prep-core').replaceChildren(...CORE_CHOICES.map(c =>
     chip(c.label, prepPlan.core === c.id, () => { prepPlan = { ...prepPlan, core: c.id } })))
   // 추가 운동은 여러 개를 함께 고를 수 있다 — 다시 누르면 빠진다
@@ -709,7 +716,7 @@ function renderPrepPick() {
     const minutes = Math.max(1, Math.round(prepEstimateSec(steps, s => tempos[tempoKeyOf(s)] ?? s.tempo) / 60))
     $('prep-hint').textContent = `${prepLabel(prepPlan)} · 약 ${minutes}분. 시작을 누르면 운동 안내가 먼저 나오고, 끝나면 로잉으로 넘어갑니다. 횟수는 박자에 맞춰 자동으로 셉니다.`
   } else {
-    $('prep-hint').textContent = '고르면 로잉 전에 운동 안내가 먼저 나옵니다. 스쿼트는 20개씩 세트로 나눠 20초씩 쉬고(6세트는 와이드 스쿼트), 추가 운동(하체·상체·전신·아령)은 여러 개를 함께 고를 수 있습니다.'
+    $('prep-hint').textContent = '고르면 로잉 전에 운동 안내가 먼저 나옵니다. 스쿼트는 20개씩 세트로 나눠 20초씩 쉬고(6세트는 와이드 스쿼트) "아령 들고"를 켜면 아령을 든 채로 합니다. 추가 운동(하체·상체·전신)은 여러 개를 함께 고를 수 있습니다.'
   }
   $('btn-start').textContent = on ? '운동 후 로잉 시작' : '시작'
 }

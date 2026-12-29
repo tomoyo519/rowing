@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coreRound, EXTRA_BLOCKS } from '../game/prep'
+import { buildPrepSteps, coreRound, EXTRA_BLOCKS } from '../game/prep'
 import { figurePose, FLOOR_Y, footTip, ik, type FigurePose, type Pt } from './prepFigure'
 
 const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1])
@@ -122,12 +122,13 @@ describe('준비 운동 동작 그림', () => {
     for (const f of ys) { expect(f.arms[0][1][1]).toBe(FLOOR_Y); expect(f.legs[0][1][1]).toBe(FLOOR_Y) }
   })
 
-  it('추가 운동(하체·상체·전신·아령)의 모든 동작에 그림이 있고, 상자 안·바닥 위에 있다', () => {
-    const ids = EXTRA_BLOCKS.flatMap(b => b.steps().flatMap(st => (st.kind === 'rest' ? [] : [st.id])))
-    expect(ids).toEqual([
-      'lunge', 'glute-bridge', 'calf-raise', 'wall-sit', 'push-up', 'superman', 'mountain-climber',
-      'jumping-jack', 'burpee', 'db-goblet-squat', 'db-row', 'db-press', 'db-curl', 'db-deadlift',
-    ])
+  it('추가 운동(하체·상체·전신)과 아령 스쿼트의 모든 동작에 그림이 있고, 상자 안·바닥 위에 있다', () => {
+    const extra = EXTRA_BLOCKS.flatMap(b => b.steps().flatMap(st => (st.kind === 'rest' ? [] : [st.id])))
+    expect(extra).toEqual(['lunge', 'glute-bridge', 'calf-raise', 'wall-sit', 'push-up', 'superman', 'mountain-climber', 'jumping-jack', 'burpee'])
+    // 아령을 들고 하는 스쿼트 200개의 동작 (6세트는 와이드)
+    const db = [...new Set(buildPrepSteps({ squats: 200, core: 'none', dumbbell: true }).flatMap(st => (st.kind === 'rest' ? [] : [st.id])))]
+    expect(db).toEqual(['db-squat', 'db-wide-squat'])
+    const ids = [...extra, ...db]
     const standing = JSON.stringify(figurePose(null, 0, 0, 0))
     for (const id of ids) {
       let moved = false
@@ -142,7 +143,7 @@ describe('준비 운동 동작 그림', () => {
             expect(y, id).toBeLessThanOrEqual(FLOOR_Y + 0.01)
           }
           if (JSON.stringify(f) !== standing) moved = true
-          // 아령은 아령 운동에서만 든다
+          // 아령은 아령 스쿼트에서만 든다
           expect(f.prop, id).toBe(id.startsWith('db-') ? 'dumbbell' : undefined)
           expect(f.wallX !== undefined, id).toBe(id === 'wall-sit')
         }

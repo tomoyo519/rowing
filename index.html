@@ -800,6 +800,7 @@
     padding: 10px 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line);
     font-size: 14px; font-weight: 600; font-family: var(--num); transition: border-color .15s, box-shadow .15s;
   }
+  .prep-chip:disabled { opacity: .4; cursor: default; }
   .prep-chip.sel { border-color: var(--accent-2); background: var(--panel-2); box-shadow: 0 0 0 3px rgba(53,194,165,.16); }
   .prep-hint { text-align: left; margin: 10px 0 0; }
 
@@ -1362,7 +1363,7 @@
     <!-- 로잉 전 운동: 고르면 시작을 눌렀을 때 운동 안내가 먼저 나온다 (main.ts renderPrepPick → ui/prepScreen.ts) -->
     <h2>로잉 전 운동</h2>
     <div class="prep-pick" id="prep-pick">
-      <div class="prep-row"><span>스쿼트</span><div class="prep-chips" id="prep-squats" role="group" aria-label="스쿼트 개수"></div></div>
+      <div class="prep-row"><span>스쿼트</span><div class="prep-chips" id="prep-squats" role="group" aria-label="스쿼트 개수와 아령"></div></div>
       <div class="prep-row"><span>코어</span><div class="prep-chips" id="prep-core" role="group" aria-label="코어 운동"></div></div>
       <div class="prep-row"><span>추가 운동</span><div class="prep-chips" id="prep-extras" role="group" aria-label="추가 운동 (여러 개 선택)"></div></div>
       <p class="tier-hint prep-hint" id="prep-hint"></p>

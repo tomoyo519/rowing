@@ -284,12 +284,12 @@ describe('저장', () => {
   })
 })
 
-describe('추가 운동 (하체·상체·전신·아령)', () => {
+describe('추가 운동 (하체·상체·전신)', () => {
   it('고른 묶음만, 누른 순서와 상관없이 정해진 순서로 붙는다', () => {
-    expect(hasPrep({ squats: 0, core: 'none', extras: ['dumbbell'] })).toBe(true)
+    expect(hasPrep({ squats: 0, core: 'none', extras: ['cardio'] })).toBe(true)
     expect(hasPrep({ squats: 0, core: 'none', extras: [] })).toBe(false)
-    expect(extrasOf({ squats: 0, core: 'none', extras: ['dumbbell', 'legs'] }).map(b => b.id)).toEqual(['legs', 'dumbbell'])
-    expect(prepLabel({ squats: 50, core: 'one', extras: ['dumbbell', 'legs'] })).toBe('스쿼트 50개 · 코어 1라운드 · 하체 · 아령')
+    expect(extrasOf({ squats: 0, core: 'none', extras: ['cardio', 'legs'] }).map(b => b.id)).toEqual(['legs', 'cardio'])
+    expect(prepLabel({ squats: 50, core: 'one', extras: ['cardio', 'legs'] })).toBe('스쿼트 50개 · 코어 1라운드 · 하체 · 전신')
     const steps = buildPrepSteps({ squats: 0, core: 'none', extras: ['upper'] })
     expect(steps[0]).toEqual({ kind: 'rest', name: '준비', seconds: 5 })
     expect(steps.filter(s => s.kind !== 'rest').map(s => (s as { id: string }).id)).toEqual(['push-up', 'superman', 'mountain-climber'])
@@ -298,10 +298,10 @@ describe('추가 운동 (하체·상체·전신·아령)', () => {
   })
 
   it('묶음 사이에는 다음 묶음 이름을 알려 주는 휴식이 들어간다', () => {
-    const steps = buildPrepSteps({ squats: 50, core: 'none', extras: ['cardio', 'dumbbell'] })
+    const steps = buildPrepSteps({ squats: 50, core: 'none', extras: ['cardio', 'upper'] })
     const rests = steps.filter(s => s.kind === 'rest').map(s => s.name)
+    expect(rests).toContain('다음: 상체')
     expect(rests).toContain('다음: 전신')
-    expect(rests).toContain('다음: 아령')
   })
 
   it('동작 id는 서로, 그리고 스쿼트·코어와 겹치지 않는다', () => {
@@ -330,11 +330,53 @@ describe('추가 운동 (하체·상체·전신·아령)', () => {
   })
 
   it('저장: 아는 묶음만 정해진 순서로 되살리고, 옛 저장값(추가 운동 없음)은 그대로 읽는다', () => {
-    savePrepPlan({ squats: 100, core: 'one', extras: ['dumbbell', 'legs'] })
-    expect(loadPrepPlan()).toEqual({ squats: 100, core: 'one', extras: ['legs', 'dumbbell'] })
+    savePrepPlan({ squats: 100, core: 'one', extras: ['cardio', 'legs'] })
+    expect(loadPrepPlan()).toEqual({ squats: 100, core: 'one', extras: ['legs', 'cardio'] })
     localStorage.setItem('makeRowing.prepPlan.v1', JSON.stringify({ squats: 100, core: 'one', extras: ['yoga', 'upper', 3] }))
     expect(loadPrepPlan()).toEqual({ squats: 100, core: 'one', extras: ['upper'] })
     localStorage.setItem('makeRowing.prepPlan.v1', JSON.stringify({ squats: 200, core: 'two' }))
     expect(loadPrepPlan()).toEqual({ squats: 200, core: 'two' })
+  })
+})
+
+describe('아령 들고 스쿼트', () => {
+  beforeEach(() => { memoryStorage() })
+
+  it('켜면 같은 세트·박자·휴식을 아령을 든 채로 한다 — 6세트는 아령 와이드 스쿼트', () => {
+    const plain = buildPrepSteps({ squats: 200, core: 'none' })
+    const db = buildPrepSteps({ squats: 200, core: 'none', dumbbell: true })
+    expect(db).toHaveLength(plain.length)
+    expect(prepEstimateSec(db)).toBe(prepEstimateSec(plain))
+    const sets = db.filter(s => s.kind === 'reps')
+    expect(sets.map(s => s.kind === 'reps' ? s.id : '')).toEqual(['db-squat', 'db-squat', 'db-squat', 'db-squat', 'db-squat', 'db-wide-squat', 'db-squat', 'db-squat', 'db-squat', 'db-squat'])
+    expect(sets[0]).toMatchObject({ name: '아령 스쿼트', reps: 20, tempoKey: 'squat-set-1' })
+    expect(sets[5]).toMatchObject({ name: '아령 와이드 스쿼트', tempoKey: 'squat-set-6' })
+    expect(sets.every(s => s.kind === 'reps' && s.note.includes('아령을 가슴 앞에 들고'))).toBe(true)
+    // 손 모양을 말하는 안내는 아령을 들면 뺀다
+    expect(sets.some(s => s.kind === 'reps' && /손을 가슴 앞에 모으고|팔은 앞으로/.test(s.note))).toBe(false)
+    expect(prepLabel({ squats: 200, core: 'one', dumbbell: true })).toBe('아령 스쿼트 200개 · 코어 1라운드')
+  })
+
+  it('스쿼트가 없으면 아무 일도 없다', () => {
+    expect(hasPrep({ squats: 0, core: 'none', dumbbell: true })).toBe(false)
+    expect(buildPrepSteps({ squats: 0, core: 'none', dumbbell: true })).toEqual([])
+    expect(prepLabel({ squats: 0, core: 'one', dumbbell: true })).toBe('코어 1라운드')
+  })
+
+  it('개수는 스쿼트로 세고 기록에는 아령 스쿼트로 남는다', () => {
+    const r = new PrepRunner(buildPrepSteps({ squats: 50, core: 'none', dumbbell: true }))
+    for (let i = 0; i < 60 * 60 * 5 && !r.done; i++) r.update(1 / 60)
+    const s = r.summary()
+    expect(s).toMatchObject({ squats: 50, coreReps: 0, completed: true, label: '아령 스쿼트 50개' })
+    expect('extraReps' in s).toBe(false)
+  })
+
+  it('저장: 선택을 되살리고, 예전에 추가 운동으로 골라 둔 아령은 아령 들고 스쿼트로 읽는다', () => {
+    savePrepPlan({ squats: 100, core: 'none', dumbbell: true })
+    expect(loadPrepPlan()).toEqual({ squats: 100, core: 'none', dumbbell: true })
+    localStorage.setItem(PREP_PLAN_KEY, JSON.stringify({ squats: 100, core: 'one', extras: ['dumbbell', 'legs'] }))
+    expect(loadPrepPlan()).toEqual({ squats: 100, core: 'one', extras: ['legs'], dumbbell: true })
+    localStorage.setItem(PREP_PLAN_KEY, JSON.stringify({ squats: 100, core: 'one', dumbbell: 'yes' }))
+    expect(loadPrepPlan()).toEqual({ squats: 100, core: 'one' })
   })
 })

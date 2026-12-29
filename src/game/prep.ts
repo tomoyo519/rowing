@@ -10,8 +10,8 @@
 
 export type CoreLevel = 'none' | 'one' | 'two'
 
-/** 추가 운동 묶음: 맨몸 하체·상체·전신, 아령 */
-export type ExtraId = 'legs' | 'upper' | 'cardio' | 'dumbbell'
+/** 추가 운동 묶음: 맨몸 하체·상체·전신 */
+export type ExtraId = 'legs' | 'upper' | 'cardio'
 
 export interface PrepPlan {
   /** 스쿼트 총 개수. 0이면 하지 않는다 */
@@ -19,6 +19,8 @@ export interface PrepPlan {
   core: CoreLevel
   /** 추가 운동 묶음 — 고른 것을 정해진 순서(EXTRA_BLOCKS)로 한다. 없으면 생략 */
   extras?: ExtraId[]
+  /** 스쿼트를 아령을 들고 한다 (스쿼트를 골랐을 때만 뜻이 있다). 무게는 정하지 않는다 */
+  dumbbell?: true
 }
 
 export type PrepStep =
@@ -38,15 +40,15 @@ export const SQUAT_CHOICES: readonly number[] = [0, 50, 100, 200, 300]
 export const SQUAT_SET_MAX = 20
 /** 세트 사이 휴식 (초) */
 export const SQUAT_REST_SEC = 20
-export interface SquatSetStyle { tempo: number; note: string; wide?: true }
+export interface SquatSetStyle { tempo: number; note: string; wide?: true; /** 아령을 들었을 때의 안내 — 손 모양을 말하는 세트만 따로 둔다 */ dbNote?: string }
 /** 영상의 세트별 박자(분당 횟수)와 안내. 200개를 넘으면 처음부터 다시 돈다 */
 export const SQUAT_VIDEO_SETS: readonly SquatSetStyle[] = [
   { tempo: 24, note: '워밍업 — 하프 스쿼트로 가볍게' },
   { tempo: 23, note: '조금 더 깊게, 일어나서는 골반까지 완전히 폅니다' },
   { tempo: 22, note: '마시며 앉고 내쉬며 일어납니다' },
   { tempo: 20, note: '내려가서 1초, 일어나서 1초 멈춥니다' },
-  { tempo: 26, note: '손을 가슴 앞에 모으고 조금 빠르게' },
-  { tempo: 22, note: '다리를 넓게, 무릎은 발끝 방향 · 팔은 앞으로 뻗습니다', wide: true },
+  { tempo: 26, note: '손을 가슴 앞에 모으고 조금 빠르게', dbNote: '조금 빠르게' },
+  { tempo: 22, note: '다리를 넓게, 무릎은 발끝 방향 · 팔은 앞으로 뻗습니다', wide: true, dbNote: '다리를 넓게, 무릎은 발끝 방향' },
   { tempo: 24, note: '리듬 그대로, 멈추지 말고' },
   { tempo: 24, note: '자세를 더 바르게 — 아래에서 잠깐 멈춥니다' },
   { tempo: 27, note: '조금 더 빠르게, 속으로 개수를 셉니다' },
@@ -55,7 +57,9 @@ export const SQUAT_VIDEO_SETS: readonly SquatSetStyle[] = [
 /** 스쿼트 기본 박자 (분당 횟수) — 영상 1세트 */
 export const SQUAT_TEMPO = SQUAT_VIDEO_SETS[0]!.tempo
 /** 스쿼트 세트인지 (와이드 포함) — 개수는 스쿼트로 센다 */
-export const isSquatId = (id: string): boolean => id === 'squat' || id === 'wide-squat'
+export const isSquatId = (id: string): boolean => id === 'squat' || id === 'wide-squat' || isDumbbellSquatId(id)
+/** 아령을 들고 하는 스쿼트 세트인지 */
+export const isDumbbellSquatId = (id: string): boolean => id === 'db-squat' || id === 'db-wide-squat'
 /** 시작 전 준비 시간 (초) — 시작을 누르고 자리에 설 틈 */
 export const PREP_LEAD_SEC = 5
 /** 추가 운동의 동작 사이 휴식 (초) */
@@ -129,8 +133,8 @@ export function coreRound(round: number, rounds: number): PrepStep[] {
 }
 
 /**
- * 추가 운동 묶음 — 스쿼트·코어만으로는 단조롭다. 맨몸 세 가지(하체·상체·전신)와 집에 있는 아령으로 하는 한 가지.
- * 여러 개를 골라도 되고, 이 순서대로 한다. 아령 무게는 정하지 않는다 — 15회를 자세가 무너지지 않고 할 수 있는 무게로.
+ * 추가 운동 묶음 — 스쿼트·코어만으로는 단조롭다. 맨몸 세 가지(하체·상체·전신).
+ * 여러 개를 골라도 되고, 이 순서대로 한다. (아령은 묶음이 아니라 스쿼트를 들고 하는 선택이다 — PrepPlan.dumbbell)
  */
 export interface ExtraBlock { id: ExtraId; label: string; hint: string; steps: () => PrepStep[] }
 const move = (id: string, name: string, note: string, reps: number, tempo: number): PrepStep => ({ kind: 'reps', id, name, note, reps, tempo, extra: true })
@@ -164,16 +168,6 @@ export const EXTRA_BLOCKS: readonly ExtraBlock[] = [
       move('burpee', '버피', '앉고 · 다리 뻗고 · 당기고 · 뛰기', 10, 12),
     ]),
   },
-  {
-    id: 'dumbbell', label: '아령', hint: '고블릿 스쿼트·로우·프레스·컬·데드리프트',
-    steps: () => circuit([
-      move('db-goblet-squat', '고블릿 스쿼트', '아령 하나를 가슴 앞에 세워 들고 앉습니다', 15, 24),
-      move('db-row', '아령 로우', '허리를 펴고 숙인 채 팔꿈치를 뒤로 당깁니다', 15, 30),
-      move('db-press', '숄더 프레스', '어깨 높이에서 머리 위로 밀어 올립니다', 15, 30),
-      move('db-curl', '아령 컬', '팔꿈치를 옆구리에 붙이고 들어 올립니다', 15, 30),
-      move('db-deadlift', '아령 데드리프트', '허리는 펴고 엉덩이를 뒤로 빼며 숙입니다', 15, 24),
-    ]),
-  },
 ]
 
 /** 고른 추가 운동을 정해진 순서로 (모르는 id·중복은 버린다) */
@@ -190,9 +184,12 @@ export function buildPrepSteps(plan: PrepPlan): PrepStep[] {
     if (i > 0) steps.push({ kind: 'rest', name: '휴식', seconds: SQUAT_REST_SEC })
     const slot = i % SQUAT_VIDEO_SETS.length
     const style = SQUAT_VIDEO_SETS[slot]!
+    // 아령을 들면 가슴 앞에 든 채로 같은 세트를 한다 — 박자·세트 짜임은 그대로
+    const db = plan.dumbbell === true
+    const note = db ? `아령을 가슴 앞에 들고 · ${style.dbNote ?? style.note}` : style.note
     steps.push({
-      kind: 'reps', id: style.wide ? 'wide-squat' : 'squat', name: style.wide ? '와이드 스쿼트' : '스쿼트',
-      note: sets.length > 1 ? `${i + 1}세트 / ${sets.length}세트 · ${style.note}` : style.note,
+      kind: 'reps', id: `${db ? 'db-' : ''}${style.wide ? 'wide-squat' : 'squat'}`, name: `${db ? '아령 ' : ''}${style.wide ? '와이드 스쿼트' : '스쿼트'}`,
+      note: sets.length > 1 ? `${i + 1}세트 / ${sets.length}세트 · ${note}` : note,
       // 박자를 바꾸면 그 세트에만 남는다 — 세트마다 빠르기가 다르다
       reps, tempo: style.tempo, tempoKey: `squat-set-${slot + 1}`,
     })
@@ -218,7 +215,7 @@ export function prepEstimateSec(steps: readonly PrepStep[], tempoOf: (step: Prep
 /** '스쿼트 200개 · 코어 1라운드'. 아무것도 없으면 빈 문자열 */
 export function prepLabel(plan: PrepPlan): string {
   const parts: string[] = []
-  if (plan.squats > 0) parts.push(`스쿼트 ${plan.squats}개`)
+  if (plan.squats > 0) parts.push(`${plan.dumbbell ? '아령 ' : ''}스쿼트 ${plan.squats}개`)
   if (plan.core === 'one') parts.push('코어 1라운드')
   if (plan.core === 'two') parts.push('코어 2라운드')
   for (const block of extrasOf(plan)) parts.push(block.label)
@@ -244,7 +241,7 @@ export interface PrepSummary {
   coreReps: number
   /** 버티기 시간의 합 (초) */
   holdSeconds: number
-  /** 추가 운동(하체·상체·전신·아령) 횟수의 합. 하지 않았으면 없다 */
+  /** 추가 운동(하체·상체·전신) 횟수의 합. 하지 않았으면 없다 */
   extraReps?: number
   /** 시작부터 끝까지 (초, 일시정지 제외) */
   seconds: number
@@ -259,9 +256,9 @@ export function prepCoins(s: Pick<PrepSummary, 'squats' | 'coreReps' | 'holdSeco
   return Math.floor((s.squats + s.coreReps + (s.extraReps ?? 0)) / 10) + Math.floor(s.holdSeconds / 20)
 }
 
-function summaryLabel(squats: number, coreReps: number, holdSeconds: number, extraReps = 0): string {
+function summaryLabel(squats: number, coreReps: number, holdSeconds: number, extraReps = 0, dumbbell = false): string {
   const parts: string[] = []
-  if (squats > 0) parts.push(`스쿼트 ${squats}개`)
+  if (squats > 0) parts.push(`${dumbbell ? '아령 ' : ''}스쿼트 ${squats}개`)
   if (coreReps > 0) parts.push(`코어 ${coreReps}회`)
   if (extraReps > 0) parts.push(`추가 운동 ${extraReps}회`)
   if (holdSeconds >= 1) {
@@ -457,7 +454,7 @@ export class PrepRunner {
       ...(this.extraReps > 0 ? { extraReps: this.extraReps } : {}),
       seconds: Math.round(this.totalElapsed),
       completed: this.done && !this.skipped,
-      label: summaryLabel(this.squats, this.coreReps, this.holdSeconds, this.extraReps),
+      label: summaryLabel(this.squats, this.coreReps, this.holdSeconds, this.extraReps, this.steps.some(s => s.kind === 'reps' && isDumbbellSquatId(s.id))),
     }
   }
 }
@@ -472,7 +469,9 @@ export function loadPrepPlan(): PrepPlan {
     const squats = Number.isFinite(p.squats) ? Math.max(0, Math.min(1000, Math.floor(p.squats!))) : 0
     const core: CoreLevel = p.core === 'one' || p.core === 'two' ? p.core : 'none'
     const extras = Array.isArray(p.extras) ? EXTRA_BLOCKS.map(b => b.id).filter(id => (p.extras as unknown[]).includes(id)) : []
-    return extras.length ? { squats, core, extras } : { squats, core }
+    // 예전에는 아령이 추가 운동 묶음이었다 — 그렇게 저장된 값은 '아령 들고 스쿼트'로 읽는다
+    const dumbbell = p.dumbbell === true || (Array.isArray(p.extras) && (p.extras as unknown[]).includes('dumbbell'))
+    return { squats, core, ...(extras.length ? { extras } : {}), ...(dumbbell ? { dumbbell: true as const } : {}) }
   } catch { return emptyPlan() }
 }
 

@@ -16,7 +16,7 @@ export interface FigurePose {
   legs: readonly [readonly [Pt, Pt], readonly [Pt, Pt]]
   /** 보는 쪽: 1 오른쪽(기본), -1 왼쪽 — 발끝·얼굴 방향을 정한다 */
   facing?: 1 | -1
-  /** 손에 든 것 — 아령 운동 */
+  /** 손에 든 것 — 아령 들고 스쿼트 */
   prop?: 'dumbbell'
   /** 등을 기댄 벽의 x 자리 — 월 싯 */
   wallX?: number
@@ -190,44 +190,12 @@ function burpee(p: number): FigurePose {
   return lift({ ...up, arms: [reach, reach] }, jump)
 }
 
-// ── 추가 운동: 아령 ─────────────────────────────────────────
+// ── 아령 들고 스쿼트 — 아령을 가슴 앞에 든다 ───────────────────
 function gobletSquat(s: number): FigurePose {
   const f = squat(s)
   const hand = at(f.neck, lerp(-60, -30, s), 9)
   const a = arm2(f.neck, hand, -1)
   return { ...f, arms: [a, a], prop: 'dumbbell' }
-}
-
-function dbRow(s: number): FigurePose {
-  const foot: Pt = [46, FLOOR_Y]
-  const knee = at(foot, 80, SHIN)
-  const hip = at(knee, 112, THIGH)
-  const neck = at(hip, 28, TORSO)
-  const hand: Pt = [neck[0] - lerp(1, 9, s), neck[1] + lerp(ARM * 2 - 0.5, 9, s)]
-  const a = arm2(neck, hand, 1)
-  return { head: at(neck, 20, HEAD), neck, hip, arms: [a, a], legs: [[knee, foot], [knee, foot]], prop: 'dumbbell' }
-}
-
-function dbPress(s: number): FigurePose {
-  const f = standing(0)
-  const a = limb(f.neck, lerp(-62, 32, s), ARM, lerp(84, 78, s), ARM)
-  return { ...f, arms: [a, a], prop: 'dumbbell' }
-}
-
-function dbCurl(s: number): FigurePose {
-  const f = standing(0)
-  const a = limb(f.neck, -86, ARM, lerp(-84, 72, s), ARM)
-  return { ...f, arms: [a, a], prop: 'dumbbell' }
-}
-
-function dbDeadlift(s: number): FigurePose {
-  const foot: Pt = [50, FLOOR_Y]
-  const knee = at(foot, lerp(90, 82, s), SHIN)
-  const hip = at(knee, lerp(90, 118, s), THIGH)
-  const lean = lerp(90, 24, s)
-  const neck = at(hip, lean, TORSO)
-  const a = limb(neck, -90, ARM, -90, ARM)
-  return { head: at(neck, lean - 4 * s, HEAD), neck, hip, arms: [a, a], legs: [[knee, foot], [knee, foot]], prop: 'dumbbell' }
 }
 
 function standing(breath: number): FigurePose {
@@ -252,14 +220,16 @@ function squat(s: number): FigurePose {
 }
 
 /** 와이드 스쿼트 — 앞에서 본 모습. 발을 넓게 딛고 무릎을 발끝(바깥) 방향으로 벌리며 내려간다 */
-function wideSquat(s: number): FigurePose {
+function wideSquat(s: number, dumbbell = false): FigurePose {
   const spread = 15
   const hip: Pt = [50, FLOOR_Y - lerp(37, 20, s)]
   const neck = at(hip, 90, TORSO)
   const l = (dir: 1 | -1): readonly [Pt, Pt] => leg(hip, [50 + dir * spread, FLOOR_Y], dir)
   // 차렷했다가 내려가며 두 손을 가슴 앞으로 모은다 (앞에서 보면 앞으로 뻗은 팔은 짧게 보인다)
-  const a = (dir: 1 | -1): readonly [Pt, Pt] => arm2(neck, mid([50 + dir * 4, neck[1] + 23.5], [50 + dir * 2, neck[1] + 8], s), dir)
-  return { head: at(neck, 90, HEAD), neck, hip, arms: [a(1), a(-1)], legs: [l(1), l(-1)] }
+  // 아령을 들면 처음부터 끝까지 가슴 앞에 든다
+  const hands = dumbbell ? 1 : s
+  const a = (dir: 1 | -1): readonly [Pt, Pt] => arm2(neck, mid([50 + dir * 4, neck[1] + 23.5], [50 + dir * 2, neck[1] + 8], hands), dir)
+  return { head: at(neck, 90, HEAD), neck, hip, arms: [a(1), a(-1)], legs: [l(1), l(-1)], ...(dumbbell ? { prop: 'dumbbell' as const } : {}) }
 }
 
 function plank(breath: number): FigurePose {
@@ -448,11 +418,8 @@ export function figurePose(id: string | null, phase: number, count: number, time
     case 'mountain-climber': { const d = (1 + Math.cos(Math.PI * (count + p))) / 2; return climber(d, 1 - d) }
     case 'jumping-jack': return jumpingJack((1 - Math.cos(2 * Math.PI * p)) / 2)
     case 'burpee': return burpee(p)
-    case 'db-goblet-squat': return gobletSquat(thereAndBack(p))
-    case 'db-row': return dbRow(thereAndBack(p))
-    case 'db-press': return dbPress(thereAndBack(p))
-    case 'db-curl': return dbCurl(thereAndBack(p))
-    case 'db-deadlift': return dbDeadlift(thereAndBack(p))
+    case 'db-squat': return gobletSquat(thereAndBack(p))
+    case 'db-wide-squat': return wideSquat(thereAndBack(p), true)
     default: return standing(breath)
   }
 }
