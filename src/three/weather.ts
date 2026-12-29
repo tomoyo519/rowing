@@ -111,8 +111,13 @@ function isBright(kind: WeatherKind) {
 }
 
 /** 같은 날씨가 연달아 오지 않고, 비와 눈은 붙어 있지 않게 다음 날씨를 고른다. */
-function pickKind(random: () => number, previous: WeatherKind | undefined, preferBright: boolean) {
+function pickKind(
+  random: () => number, previous: WeatherKind | undefined, preferBright: boolean,
+  allowed?: readonly WeatherKind[],
+) {
   const weights: WeatherWeights = { ...KIND_WEIGHTS }
+  // 장소에 없는 날씨는 뽑지 않는다 (사막의 눈, 남극의 단풍)
+  if (allowed) for (const kind of WEATHER_KINDS) if (!allowed.includes(kind)) weights[kind] = 0
   if (previous) weights[previous] = 0
   if (previous === 'rain') weights.snow = 0
   if (previous === 'snow') weights.rain = 0
@@ -126,7 +131,7 @@ function pickKind(random: () => number, previous: WeatherKind | undefined, prefe
     roll -= weights[kind]
     if (roll <= 0 && weights[kind] > 0) return kind
   }
-  return 'clear'
+  return allowed && !allowed.includes('clear') ? allowed[0] ?? 'clear' : 'clear'
 }
 
 /**
@@ -139,6 +144,7 @@ export function createWeatherSchedule(
   seed: string,
   durationSec: number,
   sections?: readonly WeatherSection[],
+  allowed?: readonly WeatherKind[],
 ): WeatherSegment[] {
   const random = seededRandom(seed)
   const duration = Math.max(1, durationSec)
@@ -155,7 +161,7 @@ export function createWeatherSchedule(
   let previous: WeatherKind | undefined
   spans.forEach((span, index) => {
     // 첫 화면은 대체로 밝게 시작한다.
-    const kind = pickKind(random, previous, index === 0 && random() < 0.8)
+    const kind = pickKind(random, previous, index === 0 && random() < 0.8, allowed)
     const length = span.end - span.start
     schedule.push({
       kind,
@@ -347,12 +353,13 @@ function mixColor(
   base: THREE.Color,
   key: 'skyTop' | 'skyBottom' | 'water' | 'waterDeep' | 'land' | 'cloud' | 'sunColor',
   weights: WeatherWeights,
+  scale = 1,
 ) {
   out.setRGB(0, 0, 0)
   for (const kind of WEATHER_KINDS) {
     const weight = weights[kind]
     if (weight <= 0) continue
-    COLOR_SCRATCH.copy(base).lerp(STYLES[kind][key], STYLES[kind].blend)
+    COLOR_SCRATCH.copy(base).lerp(STYLES[kind][key], STYLES[kind].blend * scale)
     out.r += COLOR_SCRATCH.r * weight
     out.g += COLOR_SCRATCH.g * weight
     out.b += COLOR_SCRATCH.b * weight
@@ -364,12 +371,14 @@ export function resolveWeatherAppearance(
   base: WeatherBasePalette,
   weather: WeatherBlend,
   out: WeatherAppearance = createWeatherAppearance(),
+  /** 날씨 색이 장소 색을 덮는 정도의 배율 — 모래·얼음·흙탕물은 날씨가 바뀌어도 제 색을 지킨다 */
+  tint: { sky: number; water: number; land: number } = { sky: 1, water: 1, land: 1 },
 ) {
-  mixColor(out.skyTop, base.skyTop, 'skyTop', weather.base)
-  mixColor(out.skyBottom, base.skyBottom, 'skyBottom', weather.base)
-  mixColor(out.water, base.water, 'water', weather.base)
-  mixColor(out.waterDeep, base.waterDeep, 'waterDeep', weather.base)
-  mixColor(out.land, base.land, 'land', weather.base)
+  mixColor(out.skyTop, base.skyTop, 'skyTop', weather.base, tint.sky)
+  mixColor(out.skyBottom, base.skyBottom, 'skyBottom', weather.base, tint.sky)
+  mixColor(out.water, base.water, 'water', weather.base, tint.water)
+  mixColor(out.waterDeep, base.waterDeep, 'waterDeep', weather.base, tint.water)
+  mixColor(out.land, base.land, 'land', weather.base, tint.land)
   mixColor(out.cloud, CLOUD_BASE, 'cloud', weather.base)
   mixColor(out.sunColor, SUN_BASE, 'sunColor', weather.base)
 
@@ -483,10 +492,10 @@ export class WeatherSystem {
   private rainbow: THREE.Mesh
   private sunGroup = new THREE.Group()
 
-  constructor(seed: string, durationSec: number, sections?: readonly WeatherSection[]) {
+  constructor(seed: string, durationSec: number, sections?: readonly WeatherSection[], allowed?: readonly WeatherKind[]) {
     this.root.name = 'weather-fx'
     this.precipitationRoot.name = 'weather-precipitation'
-    this.schedule = createWeatherSchedule(seed, durationSec, sections)
+    this.schedule = createWeatherSchedule(seed, durationSec, sections, allowed)
     const random = seededRandom(`${seed}:particles`)
     for (let i = 0; i < RAIN_COUNT; i++) {
       const offset = i * 4

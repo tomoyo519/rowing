@@ -1,4 +1,5 @@
 import { splitToSpeed } from './physics'
+import type { Biome } from './biome'
 import { meanIntensity, profileOscillation, profileRange, type PaceProfile } from './profile'
 
 export interface Landmark {
@@ -7,9 +8,20 @@ export interface Landmark {
   name: string
   kind: 'bridge' | 'tower' | 'boathouse' | 'trees' | 'buoy' | 'castle' | 'windmill'
     | 'church' | 'townhouses' | 'footbridge' | 'suspension' | 'grandstand' | 'lighthouse'
+    // 사막
+    | 'pyramid' | 'obelisk' | 'temple' | 'camp'
+    // 남극
+    | 'iceberg' | 'icearch' | 'station' | 'colony'
+    // 아마존
+    | 'village' | 'waterfall' | 'ziggurat' | 'bigtree'
 }
 
 export interface Venue {
+  id: string
+  /** 장소 고르기 단추에 쓰는 짧은 이름 */
+  label: string
+  /** 기후대 — 강변 풍경과 날씨를 정한다 (src/game/biome.ts). 없으면 온대 강 */
+  biome?: Biome
   location: string
   palette: {
     skyTop: string
@@ -38,6 +50,7 @@ export interface Course {
 
 // ── 장소 ────────────────────────────────────────────────────
 const HENLEY: Venue = {
+  id: 'henley', label: '템스강',
   location: 'River Thames, Henley',
   palette: {
     skyTop: '#1b3a5c', skyBottom: '#e8a765', water: '#2d5a7a',
@@ -60,6 +73,7 @@ const HENLEY: Venue = {
 }
 
 const BOSBAAN: Venue = {
+  id: 'bosbaan', label: '보스반',
   location: 'Bosbaan, Amsterdam',
   palette: {
     skyTop: '#132b45', skyBottom: '#7fa8c4', water: '#27506b',
@@ -80,6 +94,87 @@ const BOSBAAN: Venue = {
     { at: 0.92, name: 'Boathouse Row', kind: 'boathouse' },
     { at: 0.97, name: 'Finish Tower', kind: 'tower' },
   ],
+}
+
+const SAHARA: Venue = {
+  id: 'sahara', label: '사막', biome: 'desert',
+  location: 'Nile, Sahara',
+  palette: {
+    skyTop: '#2f7fd0', skyBottom: '#f3d9a6', water: '#2f7f86',
+    waterDeep: '#17494f', land: '#d9b578', landmark: '#d8bd8a',
+  },
+  landmarks: [
+    { at: 0.06, name: 'Palm Oasis', kind: 'trees' },
+    { at: 0.14, name: 'Twin Obelisks', kind: 'obelisk' },
+    { at: 0.23, name: 'Great Pyramid', kind: 'pyramid' },
+    { at: 0.32, name: 'Caravan Camp', kind: 'camp' },
+    { at: 0.41, name: 'Sandstone Bridge', kind: 'bridge' },
+    { at: 0.50, name: 'Sun Temple', kind: 'temple' },
+    { at: 0.59, name: 'Marker Buoys', kind: 'buoy' },
+    { at: 0.67, name: 'Date Palm Grove', kind: 'trees' },
+    { at: 0.76, name: 'Pyramid of the Dunes', kind: 'pyramid' },
+    { at: 0.85, name: 'Nomad Camp', kind: 'camp' },
+    { at: 0.93, name: 'Gate Obelisks', kind: 'obelisk' },
+  ],
+}
+
+const ANTARCTICA: Venue = {
+  id: 'antarctica', label: '남극', biome: 'antarctic',
+  location: 'Ice Channel, Antarctica',
+  palette: {
+    skyTop: '#4f8fc9', skyBottom: '#dcecf5', water: '#1f4f6e',
+    waterDeep: '#0d2c42', land: '#dfe9f1', landmark: '#e6eff5',
+  },
+  landmarks: [
+    { at: 0.06, name: 'Penguin Colony', kind: 'colony' },
+    { at: 0.15, name: 'Blue Iceberg', kind: 'iceberg' },
+    { at: 0.24, name: 'Research Station', kind: 'station' },
+    { at: 0.33, name: 'Ice Arch', kind: 'icearch' },
+    { at: 0.42, name: 'Marker Buoys', kind: 'buoy' },
+    { at: 0.51, name: 'Emperor Rookery', kind: 'colony' },
+    { at: 0.60, name: 'Twin Icebergs', kind: 'iceberg' },
+    { at: 0.69, name: 'Glacier Gate', kind: 'icearch' },
+    { at: 0.78, name: 'Field Camp', kind: 'station' },
+    { at: 0.87, name: 'Cathedral Iceberg', kind: 'iceberg' },
+    { at: 0.95, name: 'Last Colony', kind: 'colony' },
+  ],
+}
+
+const AMAZON: Venue = {
+  id: 'amazon', label: '아마존', biome: 'amazon',
+  location: 'Rio Negro, Amazon',
+  palette: {
+    skyTop: '#2c6fb0', skyBottom: '#cfe6c8', water: '#5a5230',
+    waterDeep: '#2c2a18', land: '#1f4a2a', landmark: '#9aa08a',
+  },
+  landmarks: [
+    { at: 0.06, name: 'Jungle Wall', kind: 'trees' },
+    { at: 0.14, name: 'Stilt Village', kind: 'village' },
+    { at: 0.23, name: 'Giant Kapok', kind: 'bigtree' },
+    { at: 0.32, name: 'Hidden Falls', kind: 'waterfall' },
+    { at: 0.41, name: 'Vine Footbridge', kind: 'footbridge' },
+    { at: 0.50, name: 'Lost Temple', kind: 'ziggurat' },
+    { at: 0.59, name: 'Marker Buoys', kind: 'buoy' },
+    { at: 0.67, name: 'Fishing Village', kind: 'village' },
+    { at: 0.76, name: 'Mist Falls', kind: 'waterfall' },
+    { at: 0.85, name: 'Elder Kapok', kind: 'bigtree' },
+    { at: 0.93, name: 'Canopy Grove', kind: 'trees' },
+  ],
+}
+
+/** 고를 수 있는 장소. 코스(운동 구성)와 따로 고른다 — 같은 코스를 사막에서도 남극에서도 탄다 */
+export const VENUES: readonly Venue[] = [HENLEY, BOSBAAN, SAHARA, ANTARCTICA, AMAZON]
+
+export function venueById(id: string | null | undefined): Venue | null {
+  return VENUES.find(v => v.id === id) ?? null
+}
+
+/**
+ * '자동'일 때 이번에 탈 장소: 직전에 탄 곳을 빼고 고른다 (roll은 0 이상 1 미만).
+ */
+export function pickVenue(roll: number, lastId: string | null): Venue {
+  const pool = VENUES.filter(v => v.id !== lastId)
+  return pool[Math.min(pool.length - 1, Math.floor(roll * pool.length))]!
 }
 
 // ── 코스 ────────────────────────────────────────────────────

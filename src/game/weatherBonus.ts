@@ -39,8 +39,9 @@ export class WeatherBonusTracker {
   private blend = weatherAt(createWeatherSchedule('x', 60), 0)
   private last: WeatherBonus | null = null
 
-  constructor(seed: string, durationSec: number, sections?: readonly WeatherSection[]) {
-    this.schedule = createWeatherSchedule(seed, durationSec, sections)
+  /** @param allowed 장소에 올 수 있는 날씨 — 화면의 날씨(WeatherSystem)와 같은 값을 줘야 일정이 같다 */
+  constructor(seed: string, durationSec: number, sections?: readonly WeatherSection[], allowed?: readonly WeatherKind[]) {
+    this.schedule = createWeatherSchedule(seed, durationSec, sections, allowed)
   }
 
   /** 지금 보너스. changed는 라벨이 바뀐 순간(알림용) */

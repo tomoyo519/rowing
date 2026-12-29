@@ -2,7 +2,8 @@ import { FtmsSource, type BleDiagnosticEntry, type BleScanMode } from './ble/con
 import { MockSource } from './sim/mockRower'
 import {
   COURSES, PACE_TIERS, courseGroups, projectedDistance, courseRangeLabel,
-  type Course, type PaceTier,
+  VENUES, venueById, pickVenue,
+  type Course, type PaceTier, type Venue,
 } from './game/courses'
 import { Session, AUTO_PACE_AT_SEC, BASE_SPLIT_MIN, BASE_SPLIT_MAX, BASE_SPLIT_STEP, type Metrics, type PaceSync, type Phase, type StallReason } from './game/state'
 import { HeartRateSensor } from './ble/heartRate'
@@ -147,6 +148,34 @@ const AVATARS: { id: RigBody; label: string; hint: string }[] = [
   { id: 'male', label: '남자', hint: '모자' },
 ]
 let avatarBody: RigBody = loadAvatarBody()
+/**
+ * 장소(풍경). 코스(운동 구성)와 따로 고른다. 'auto'면 탈 때마다 직전과 다른 곳이 나온다.
+ * 개발 중에는 `?venue=sahara`처럼 붙여 고정할 수 있다.
+ */
+const VENUE_KEY = 'makeRowing.venue.v1'
+const LAST_VENUE_KEY = 'makeRowing.venue.last.v1'
+let selectedVenueId: string = loadVenueChoice()
+function loadVenueChoice(): string {
+  try { return venueById(localStorage.getItem(VENUE_KEY))?.id ?? 'auto' } catch { return 'auto' }
+}
+function saveVenueChoice(id: string) {
+  try { localStorage.setItem(VENUE_KEY, id) } catch { /* 저장소 미지원 — 이번 세션만 */ }
+}
+/** 이번 레이스의 장소. seed가 있으면(오늘의 도전) 누구에게나 같은 곳이 나온다 */
+function venueForRace(seed: string | null): Venue {
+  const forced = venueById(new URLSearchParams(location.search).get('venue')) ?? venueById(selectedVenueId)
+  if (forced) return forced
+  if (seed) {
+    let hash = 0
+    for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0
+    return VENUES[hash % VENUES.length]!
+  }
+  let last: string | null = null
+  try { last = localStorage.getItem(LAST_VENUE_KEY) } catch { /* 저장소 미지원 */ }
+  const venue = pickVenue(Math.random(), last)
+  try { localStorage.setItem(LAST_VENUE_KEY, venue.id) } catch { /* 저장소 미지원 */ }
+  return venue
+}
 /** 플레이 모드. 아바타처럼 이 브라우저에 저장된다 */
 const MODE_KEY = 'makeRowing.mode.v1'
 let selectedMode: GameModeId = loadMode()
@@ -669,6 +698,7 @@ function goCourseSelect() {
   renderAvatars()
   renderTiers()
   renderModes()
+  renderVenues()
   renderCourses()
   syncHrRow()
   // 오늘의 도전·친구 고스트·내 보트(코인 해금)·별명·최대 심박 — src/ui/garage.ts
@@ -730,6 +760,20 @@ const selectHooks = {
     if (sel.mode) { selectedMode = sel.mode; saveMode(sel.mode) }
     goCourseSelect()
   },
+}
+
+function renderVenues() {
+  const el = $('venues')
+  el.innerHTML = ''
+  const options = [{ id: 'auto', label: '자동', hint: '탈 때마다 바뀜' }, ...VENUES.map(v => ({ id: v.id, label: v.label, hint: v.location }))]
+  for (const o of options) {
+    const b = document.createElement('button')
+    b.className = 'tier venue' + (o.id === selectedVenueId ? ' sel' : '')
+    b.setAttribute('aria-pressed', String(o.id === selectedVenueId))
+    b.innerHTML = `<b>${o.label}</b><span>${o.hint}</span>`
+    b.addEventListener('click', () => { selectedVenueId = o.id; saveVenueChoice(o.id); renderVenues(); renderCourses() })
+    el.appendChild(b)
+  }
 }
 
 function renderModes() {
@@ -809,7 +853,7 @@ function renderCourses() {
         <div class="chead">
           <div>
             <div class="nm">${c.name}</div>
-            <div class="loc">${c.venue.location}</div>
+            <div class="loc">${venueById(selectedVenueId)?.location ?? '장소 자동'}</div>
           </div>
           <div class="ctags">
             <div class="dur">${Math.round(c.durationSec / 60)}분</div>
@@ -1080,8 +1124,10 @@ async function startRace() {
   const daily = activeDaily({ courseId: selectedCourse.id, tierId: selectedTier.id, mode: selectedMode })
   const weatherSeed = new URLSearchParams(location.search).get('weather') ?? daily?.seed ?? null
   const plan = racePlan()
+  // 코스는 운동 구성만 정하고, 풍경은 고른 장소(자동이면 직전과 다른 곳)를 입힌다
+  const raceCourse: Course = { ...selectedCourse, venue: venueForRace(daily?.seed ?? null) }
   session = new Session(
-    selectedCourse, plan.base, ghost,
+    raceCourse, plan.base, ghost,
     weatherSeed ? `${selectedCourse.id}:${weatherSeed}` : undefined, selectedMode,
   )
   nextRaceUploadAt = 90
@@ -1129,9 +1175,9 @@ async function startRace() {
   startRideLog(session, plan)
   show('screen-race')
   // 코스 띠는 폭을 재서 그리므로 화면이 보인 뒤에 만든다
-  hud.start(selectedCourse, racePath, raceTotal, ghost !== null, selectedMode)
+  hud.start(raceCourse, racePath, raceTotal, ghost !== null, selectedMode)
   arcade.start({
-    session, course: selectedCourse, total: raceTotal, tierId: selectedTier.id, mode: selectedMode, daily,
+    session, course: raceCourse, total: raceTotal, tierId: selectedTier.id, mode: selectedMode, daily,
     friendGhostName: friend?.name ?? null,
     hasHr: knownHr !== null || hrSensor?.status === 'connected',
   })

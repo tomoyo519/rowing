@@ -23,6 +23,14 @@ import {
 } from '../game/coursePath'
 import { profileSections } from '../game/profile'
 import type { Course, Landmark } from '../game/courses'
+import { biomeSpec, type Biome, type BiomeSpec } from '../game/biome'
+import {
+  createCamelGeometry, createCampGeometry, createCapybaraGeometry, createColonyGeometry, createDuneSegment,
+  createFloeGeometry, createIceArchGeometry, createIcebergGeometry, createIceSpireGeometry, createIglooGeometry,
+  createObeliskGeometry, createPeakSegment, createPenguinsGeometry, createPyramidGeometry, createRuinGeometry,
+  createSealGeometry, createStationGeometry, createStiltHutGeometry, createTempleGeometry, createVillageGeometry,
+  createWaterfallGeometry, createZigguratGeometry,
+} from './biomeModels'
 
 /**
  * 코스 월드 — 하늘, 조명, 물, 강둑, 랜드마크, 살아 있는 강변.
@@ -68,11 +76,14 @@ const CLOUD_PARTS: [number, number, number, number][] = [
 
 type Side = 1 | -1
 export type TreeKind = 'oak' | 'birch' | 'pine' | 'poplar' | 'willow' | 'maple'
+  // 사막·아마존·남극 (src/game/biome.ts)
+  | 'palm' | 'cactus' | 'kapok' | 'icespire'
 export type SpectatorPose = 'cheer' | 'wave' | 'stand' | 'clap' | 'sit'
 export type BankPropKind =
   | 'cottage' | 'manor' | 'deer' | 'sheep' | 'heron'
   | 'bench' | 'lamp' | 'jetty' | 'rowboat' | 'tent' | 'flag' | 'shrub'
   | 'rocks' | 'cow' | 'boatshed' | 'picnic' | 'signpost'
+  | 'camel' | 'ruin' | 'penguins' | 'igloo' | 'seal' | 'hut' | 'capybara'
 export type SkyObjectKind = 'balloon' | 'blimp' | 'birds'
 
 export interface SceneryPlacement {
@@ -299,8 +310,10 @@ const BALLOON_COLORS: [string, string][] = [
 ]
 
 /** 코스별로 같지만 자연스럽게 흩어진 강변 배치. */
-export function createSceneryLayout(courseId: string): SceneryLayout {
-  const random = seededRandom(courseId)
+export function createSceneryLayout(courseId: string, biome: Biome = 'temperate'): SceneryLayout {
+  const spec = biomeSpec(biome)
+  // 온대 강은 예전 배치 그대로다. 다른 기후대는 같은 코스라도 배치가 다르다
+  const random = seededRandom(biome === 'temperate' ? courseId : `${courseId}:${biome}`)
   const trees: SceneryLayout['trees'] = []
   const spectators: SceneryLayout['spectators'] = []
   const ducks: SceneryLayout['ducks'] = []
@@ -312,16 +325,14 @@ export function createSceneryLayout(courseId: string): SceneryLayout {
 
   // 나무: 간격을 흩뜨리고 군락과 빈터가 번갈아 나오게 한다.
   let cursor = 0
-  // 버드나무는 배치하지 않는다 — 늘어진 가지가 어느 각도에서는 이상한 덩어리로 보여 사용자가 빼 달라고 했다.
-  const treeWeights: Record<TreeKind, number> = {
-    oak: 0.30, birch: 0.17, pine: 0.19, poplar: 0.16, willow: 0, maple: 0.18,
-  }
+  const treeWeights = spec.trees as Record<TreeKind, number>
   const leafFor: Record<TreeKind, number[]> = {
     oak: [0, 1, 2], birch: [3], pine: [4], poplar: [1, 3], willow: [5], maple: [0, 2],
+    palm: [0, 3], cactus: [4], kapok: [0, 2], icespire: [0],
   }
   for (let i = 0; i < TREE_COUNT; i++) {
     const clustered = random() < 0.35
-    cursor += clustered ? 4 + random() * 5 : 9 + random() * 14
+    cursor += (clustered ? 4 + random() * 5 : 9 + random() * 14) * spec.treeGap
     const side: Side = random() < 0.5 ? 1 : -1
     const kind = pickWeighted(random, treeWeights)
     const leaves = leafFor[kind]
@@ -447,10 +458,7 @@ export function createSceneryLayout(courseId: string): SceneryLayout {
     scale: 1, phase: random() * Math.PI * 2, kind: 'birds', colorIndex: 0,
   })
 
-  const guaranteed: BankPropKind[] = [
-    'cottage', 'manor', 'deer', 'sheep', 'heron', 'jetty', 'rowboat', 'tent', 'flag',
-    'bench', 'lamp', 'shrub', 'rocks', 'cow', 'boatshed', 'picnic', 'signpost',
-  ]
+  const guaranteed = spec.props as readonly BankPropKind[]
   for (let i = 0; i < PROP_COUNT; i++) {
     const side: Side = i % 2 === 0 ? 1 : -1
     const kind = guaranteed[i] ?? guaranteed[Math.floor(random() * guaranteed.length)]!
@@ -459,6 +467,8 @@ export function createSceneryLayout(courseId: string): SceneryLayout {
       lamp: 1.8 + random() * 1.2, signpost: 2 + random() * 1.5, flag: 2.5 + random() * 3,
       picnic: 3 + random() * 3, rocks: 0.8 + random() * 1.5, shrub: 1.5 + random() * 4,
       manor: 8 + random() * 4, boatshed: 2.4, tent: 5 + random() * 4,
+      penguins: 1.4 + random() * 3, seal: 0.9 + random() * 1.4, igloo: 5.5 + random() * 4,
+      ruin: 5 + random() * 5, hut: 2.8, capybara: 1.1 + random() * 1.6,
     } as Partial<Record<BankPropKind, number>>)[kind] ?? 4.5 + random() * 5
     const scale = kind === 'manor'
       ? 0.94 + random() * 0.24
@@ -704,6 +714,80 @@ function createTree(
         const frond = new THREE.CylinderGeometry(0.2, 0.035, droop, 6)
         frond.translate(Math.cos(a) * r, 3.4 - droop / 2, Math.sin(a) * r)
         leafParts.push(frond)
+      }
+      break
+    }
+    case 'palm': {
+      // 한쪽으로 휜 가는 줄기 끝에서 잎이 사방으로 늘어진다
+      const H = 5.4 + wobble * 0.7
+      const bend = 0.9 * wobble
+      const point = (t: number) => v(bend * t * t, H * t, 0)
+      for (let i = 0; i < 6; i++) {
+        const a = i / 6, b = (i + 1) / 6
+        trunkParts.push(tubeBetween(point(a), point(b), 0.2 - a * 0.07, 0.2 - b * 0.07))
+      }
+      const top = point(1)
+      for (let i = 0; i < 9; i++) {
+        const angle = (i / 9) * Math.PI * 2 + phase
+        const length = 3.0 + Math.sin(i * 2.3 + phase) * 0.5
+        const frond = new THREE.SphereGeometry(1, 8, 6)
+        frond.scale(length / 2, 0.06, 0.4)
+        frond.translate(length / 2, 0, 0)
+        const position = frond.getAttribute('position') as THREE.BufferAttribute
+        for (let k = 0; k < position.count; k++) {
+          const t = position.getX(k) / length
+          // 잎자루는 살짝 솟았다가 끝으로 갈수록 처진다
+          position.setY(k, position.getY(k) + t * 0.7 - t * t * (1.7 + (i % 3) * 0.35))
+        }
+        frond.computeVertexNormals()
+        frond.rotateY(angle)
+        frond.translate(top.x, top.y, top.z)
+        leafParts.push(frond)
+      }
+      for (const [dx, dz] of [[0.2, 0.1], [-0.15, 0.18], [0.02, -0.22]] as const) {
+        const nut = new THREE.SphereGeometry(0.16, 7, 5)
+        nut.translate(top.x + dx, top.y - 0.25, top.z + dz)
+        trunkParts.push(nut)
+      }
+      break
+    }
+    case 'cactus': {
+      // 기둥선인장 — 굵은 몸통에 팔 두 개가 위로 꺾여 있다. 가시 대신 세로 골만 낸다
+      const column = (r: number, h: number, x: number, y: number) => {
+        const g = new THREE.CapsuleGeometry(r, h, 4, 9)
+        g.translate(x, y + h / 2 + r, 0)
+        leafParts.push(g)
+      }
+      const height = 3.0 + wobble * 0.5
+      column(0.36, height, 0, -0.2)
+      const y1 = 1.3 + wobble * 0.2, y2 = 1.9 - wobble * 0.2
+      leafParts.push(tubeBetween(v(0, y1, 0), v(0.95, y1, 0), 0.22))
+      column(0.22, 1.3, 0.95, y1 - 0.22)
+      leafParts.push(tubeBetween(v(0, y2, 0), v(-0.85, y2, 0), 0.2))
+      column(0.2, 0.9, -0.85, y2 - 0.2)
+      const rock = new THREE.IcosahedronGeometry(0.4, 0)
+      rock.scale(1.3, 0.5, 1)
+      rock.translate(0.5, 0.05, 0.4)
+      trunkParts.push(rock)
+      break
+    }
+    case 'kapok': {
+      // 밀림의 큰키나무 — 판뿌리가 벌어진 곧은 줄기 꼭대기에 납작하고 넓은 수관
+      stem(0.3, 0.8, 7.6, 0.02)
+      for (const [dx, dz] of [[1.8, 0.4], [-1.7, 0.6], [0.3, -1.8], [-0.4, 1.7]] as const) {
+        trunkParts.push(tubeBetween(v(0, 6.6, 0), v(dx, 8.0, dz), 0.16, 0.07))
+      }
+      sphere(2.7, wobble * 0.3, 8.7, 0, 1.45, 0.55, 1.45)
+      sphere(1.9, -2.3, 8.2, 0.6, 1.2, 0.6, 1.2)
+      sphere(1.9, 2.2, 8.4, -0.5, 1.2, 0.6, 1.2)
+      sphere(1.6, 0.3, 9.5, 0.3, 1.3, 0.6, 1.3)
+      // 늘어진 덩굴
+      for (let i = 0; i < 5; i++) {
+        const angle = (i / 5) * Math.PI * 2 + phase
+        const drop = 2.2 + Math.sin(i * 1.9 + phase) * 0.8
+        const vine = new THREE.CylinderGeometry(0.035, 0.02, drop, 5)
+        vine.translate(Math.cos(angle) * 2.6, 8.2 - drop / 2, Math.sin(angle) * 2.6)
+        leafParts.push(vine)
       }
       break
     }
@@ -1336,6 +1420,7 @@ function createBankRibbon(
   side: Side,
   maxStation: number,
   material: THREE.Material,
+  shore: BiomeSpec['shore'] = biomeSpec('temperate').shore,
 ) {
   const start = -500
   const count = Math.ceil((maxStation - start) / BANK_STEP) + 1
@@ -1361,8 +1446,8 @@ function createBankRibbon(
       [g1, g1, g1 * 0.96],
       [g2, g2, g2 * 0.96],
       // 턱은 마른 흙과 잔디가 섞이고, 물가 바닥은 젖어 어둡고 붉다
-      [0.62 * mud, 0.54 * mud, 0.44 * mud],
-      [0.40 * mud, 0.33 * mud, 0.27 * mud],
+      [shore[0][0] * mud, shore[0][1] * mud, shore[0][2] * mud],
+      [shore[1][0] * mud, shore[1][1] * mud, shore[1][2] * mud],
     ]
     for (let r = 0; r < rows; r++) {
       const [lateral, y, v] = profile[r]!
@@ -1583,6 +1668,9 @@ export class World {
   /** 매 프레임 회전시킬 부품 (풍차 날개 등) */
   private spinners: THREE.Object3D[] = []
   private course: Course
+  /** 장소의 기후대 — 나무·소품·땅·원경·날씨가 여기서 갈린다 */
+  private biome: BiomeSpec
+  private tuftTint = new THREE.Color('#ffffff')
   private path: CoursePath
   private courseRoot = new THREE.Group()
   private treeNodes: LoopObject[] = []
@@ -1593,6 +1681,8 @@ export class World {
 
   constructor(course: Course, weatherSeed = `${course.id}:weather`) {
     this.course = course
+    this.biome = biomeSpec(course.venue.biome)
+    this.tuftTint.set(this.biome.tufts.tint)
     this.path = createCoursePath(course.id)
     this.scene.add(this.courseRoot)
     const p = course.venue.palette
@@ -1655,10 +1745,12 @@ export class World {
     const grass = grassMaps()
     this.bankMaterial = new THREE.MeshStandardMaterial({
       color: '#ffffff', flatShading: false, roughness: 0.94, side: THREE.DoubleSide, vertexColors: true,
-      map: grass.map, normalMap: grass.normalMap, normalScale: new THREE.Vector2(0.8, 0.8),
+      // 모래·눈은 잔디 그림 없이 땅색 그대로 — 노멀맵의 잔결만 남겨 밋밋한 판으로 보이지 않게 한다
+      map: this.biome.grass ? grass.map : null, normalMap: grass.normalMap,
+      normalScale: this.biome.grass ? new THREE.Vector2(0.8, 0.8) : new THREE.Vector2(0.3, 0.3),
     })
     this.hillMaterial = new THREE.MeshStandardMaterial({
-      color: p.land, flatShading: false, roughness: 1, fog: true,
+      color: p.land, flatShading: this.biome.ridge === 'peaks', roughness: 1, fog: true,
     })
     this.shoreTexture = foamTexture().clone()
     this.shoreTexture.needsUpdate = true
@@ -1675,7 +1767,7 @@ export class World {
     // "10분 더"를 두 번까지 고를 수 있으므로 강둑은 그만큼(20분) 더 깔아 둔다 — 모자라면 연장 중에 강둑이 끊긴다
     const maxStation = (course.durationSec + 1_200) * 8 + 1_000
     for (const side of [1, -1] as const) {
-      const bank = createBankRibbon(this.path, side, maxStation, this.bankMaterial)
+      const bank = createBankRibbon(this.path, side, maxStation, this.bankMaterial, this.biome.shore)
       bank.name = 'scenery:bank'
       const meadow = createMeadowRibbon(this.path, side, maxStation, this.bankMaterial)
       meadow.name = 'scenery:meadow'
@@ -1684,7 +1776,7 @@ export class World {
       this.courseRoot.add(bank, meadow, shore)
     }
 
-    LEAF_PALETTES.forEach(([green, fall], index) => {
+    ;(this.biome.leaves ?? LEAF_PALETTES).forEach(([green, fall], index) => {
       const cardKind: LeafCardKind = index === 4 ? 'needle' : index === 5 ? 'willow' : 'broad'
       this.foliage.push({
         // 평면 음영이면 도형 티가 그대로 난다. 흐트러진 정점 위에 부드러운 음영을 얹어야 잎 덩어리로 읽힌다.
@@ -1719,7 +1811,7 @@ export class World {
 
     // ── 날씨: 코스 구간마다 하나 ───────────────────────────
     const sections = profileSections(course.profile, course.durationSec)
-    this.weather = new WeatherSystem(weatherSeed, course.durationSec, sections)
+    this.weather = new WeatherSystem(weatherSeed, course.durationSec, sections, this.biome.weather)
     this.scene.add(this.weather.root)
     this.applyWeather(this.weather.state)
 
@@ -1732,7 +1824,7 @@ export class World {
     markReflective(this.landmarkGroup)
     for (const node of [...this.treeNodes, ...this.farNodes, ...this.ducks]) markReflective(node.obj)
     for (const node of this.bankProps) {
-      if (['cottage', 'manor', 'boatshed', 'tent', 'jetty', 'lamp', 'flag', 'rowboat'].includes(node.kind ?? '')) {
+      if (['cottage', 'manor', 'boatshed', 'tent', 'jetty', 'lamp', 'flag', 'rowboat', 'hut', 'igloo', 'ruin'].includes(node.kind ?? '')) {
         markReflective(node.obj)
       }
     }
@@ -1784,7 +1876,8 @@ export class World {
   }
 
   private buildScenery() {
-    const layout = createSceneryLayout(this.course.id)
+    const layout = createSceneryLayout(this.course.id, this.course.venue.biome)
+    const biome = this.biome
     const p = this.course.venue.palette
     const random = seededRandom(`${this.course.id}:scenery-detail`)
     const painted = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 })
@@ -1801,13 +1894,17 @@ export class World {
     })
 
     // ── 나무 ──────────────────────────────────────────────
+    const iceMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.32 })
     for (const item of layout.trees) {
       const foliage = this.foliage[item.leaf]!
-      const tree = createTree(item.kind, foliage.material, trunkMaterial, birchMaterial, item.phase, foliage.cards)
+      const tree = item.kind === 'icespire'
+        ? new THREE.Mesh(createIceSpireGeometry(Math.round(item.phase * 1000)), iceMaterial)
+        : createTree(item.kind, foliage.material, trunkMaterial, birchMaterial, item.phase, foliage.cards)
+      if (item.kind === 'icespire') tree.castShadow = true
       tree.position.set(0, 0.7, item.z)
       tree.scale.setScalar(item.scale)
       tree.rotation.y = item.phase
-      tree.rotation.z = item.lean
+      tree.rotation.z = item.kind === 'icespire' || item.kind === 'cactus' ? 0 : item.lean
       tree.name = `scenery:tree:${item.kind}`
       this.courseRoot.add(tree)
       this.treeNodes.push({
@@ -1824,7 +1921,7 @@ export class World {
     bakeCanopyShade(bushGeometry, 7, 0.4)
     // 덤불 겉면의 잎사귀 카드 — 같은 인스턴스 행렬을 쓰는 두 번째 메시
     const bushCards = bakeCanopyShade(mergePlain(scatterLeafCards(bushGeometry, 16, 0.75, 77)), 9, 0.3)
-    for (const leaf of [1, 5]) {
+    for (const leaf of biome.bushes ? [1, 5] : []) {
       const bush = new THREE.InstancedMesh(bushGeometry, this.foliage[leaf]!.material, layout.bushes.length)
       bush.castShadow = true
       bush.frustumCulled = false
@@ -1945,7 +2042,20 @@ export class World {
     // ── 오리와 백조 ───────────────────────────────────────
     const duckSpan = DUCK_COUNT * 46
     const duckGeometry = createDuckGeometry()
-    for (const item of layout.ducks) {
+    // 남극은 오리 자리에 얼음 조각이 떠내려간다. 사막에는 아무것도 없다
+    for (const item of biome.afloat === 'floes' ? [...layout.ducks, ...layout.swans] : []) {
+      const floe = new THREE.Mesh(createFloeGeometry(Math.round(item.phase * 1000)), iceMaterial)
+      floe.name = 'scenery:floe'
+      floe.position.set(0, 0.1, item.z)
+      floe.scale.setScalar(item.scale)
+      floe.rotation.y = item.phase
+      this.courseRoot.add(floe)
+      this.ducks.push({
+        obj: floe, baseX: item.baseX, baseY: 0.1, baseZ: item.z, baseYaw: item.phase,
+        span: duckSpan + 60, phase: item.phase, animated: true, kind: 'floe',
+      })
+    }
+    for (const item of biome.afloat === 'ducks' ? layout.ducks : []) {
       const duck = new THREE.Mesh(duckGeometry, paintedSmooth)
       duck.name = 'scenery:duck'
       duck.position.set(0, 0.15, item.z)
@@ -1959,7 +2069,7 @@ export class World {
       })
     }
     const swanGeometry = createSwanGeometry()
-    for (const item of layout.swans) {
+    for (const item of biome.afloat === 'ducks' && this.course.venue.biome !== 'amazon' ? layout.swans : []) {
       const swan = new THREE.Mesh(swanGeometry, paintedSmooth)
       swan.name = 'scenery:swan'
       swan.position.set(0, 0.12, item.z)
@@ -2087,6 +2197,13 @@ export class World {
         case 'boatshed': prop = new THREE.Mesh(createBoatshedGeometry(), painted); break
         case 'picnic': prop = new THREE.Mesh(createPicnicGeometry(), painted); yaw = item.phase; break
         case 'signpost': prop = new THREE.Mesh(createSignpostGeometry(), painted); break
+        case 'camel': prop = new THREE.Mesh(createCamelGeometry(), paintedSmooth); yaw = item.phase; break
+        case 'capybara': prop = new THREE.Mesh(createCapybaraGeometry(), paintedSmooth); yaw = item.phase; break
+        case 'penguins': prop = new THREE.Mesh(createPenguinsGeometry(Math.round(item.phase * 1000)), paintedSmooth); break
+        case 'seal': prop = new THREE.Mesh(createSealGeometry(), paintedSmooth); yaw = item.phase; break
+        case 'igloo': prop = new THREE.Mesh(createIglooGeometry(), paintedSmooth); break
+        case 'ruin': prop = new THREE.Mesh(createRuinGeometry(), painted); break
+        case 'hut': prop = new THREE.Mesh(createStiltHutGeometry(), painted); break
       }
       void flat
       prop.traverse(node => { if (node instanceof THREE.Mesh) node.castShadow = true })
@@ -2103,14 +2220,15 @@ export class World {
         span: propSpan + index * 37,
         phase: item.phase,
         animated: item.kind === 'deer' || item.kind === 'sheep' || item.kind === 'cow'
-          || item.kind === 'heron' || item.kind === 'rowboat',
+          || item.kind === 'heron' || item.kind === 'rowboat' || item.kind === 'camel'
+          || item.kind === 'capybara' || item.kind === 'penguins' || item.kind === 'seal',
         kind: item.kind,
       })
     }
 
     // ── 원경: 숲 띠와 언덕 ────────────────────────────────
     for (const side of [1, -1] as const) {
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < (biome.treeline ? 3 : 0); i++) {
         const strip = new THREE.Mesh(bakeCanopyShade(createTreelineSegment(random), i * 31 + side, 0.3), this.foliage[i % 2 === 0 ? 2 : 4]!.material)
         strip.name = 'scenery:treeline'
         const z = side * (BANK_OUTER_Z + 3 + random() * 3)
@@ -2122,9 +2240,15 @@ export class World {
         })
       }
       for (let i = 0; i < 2; i++) {
-        const hills = new THREE.Mesh(createHillSegment(random), this.hillMaterial)
+        const hills = new THREE.Mesh(
+          biome.ridge === 'dunes' ? createDuneSegment(random, HILL_SEGMENT_LENGTH)
+            : biome.ridge === 'peaks' ? createPeakSegment(random, HILL_SEGMENT_LENGTH)
+              : createHillSegment(random),
+          this.hillMaterial,
+        )
         hills.name = 'scenery:hills'
-        const z = side * (150 + random() * 30)
+        // 숲 띠가 없는 곳은 능선을 당겨 강둑 너머가 비어 보이지 않게 한다
+        const z = side * ((biome.treeline ? 150 : biome.ridge === 'dunes' ? 112 : 128) + random() * 30)
         hills.position.set(0, 0, z)
         this.courseRoot.add(hills)
         this.farNodes.push({
@@ -2143,7 +2267,7 @@ export class World {
 
   private applyWeather(weather: WeatherBlend) {
     const appearance = resolveWeatherAppearance(
-      this.baseWeatherPalette, weather, this.weatherAppearance,
+      this.baseWeatherPalette, weather, this.weatherAppearance, this.biome.tint,
     )
     const b = weather.base
     this.skyUniforms.uTop.value.copy(appearance.skyTop)
@@ -2169,7 +2293,8 @@ export class World {
     this.cloudMaterial.opacity = appearance.cloudOpacity
     // 잔디 텍스처에 곱하는 색조 — 날씨 땅색을 밝기 1 근처로 옮겨 텍스처 색이 살아 있게 한다
     const land = appearance.land
-    this.bankMaterial.color.setRGB(0.55 + land.r * 1.15, 0.55 + land.g * 1.15, 0.55 + land.b * 1.15)
+    if (this.biome.grass) this.bankMaterial.color.setRGB(0.55 + land.r * 1.15, 0.55 + land.g * 1.15, 0.55 + land.b * 1.15)
+    else this.bankMaterial.color.copy(land)
     // 먼 언덕은 하늘색이 섞여 멀어 보인다 (대기 원근)
     this.hillMaterial.color.copy(appearance.land).lerp(appearance.skyBottom, 0.5)
     for (const leaf of this.foliage) {
@@ -2179,7 +2304,7 @@ export class World {
       leaf.cards.color.copy(leaf.material.color).multiplyScalar(1.12)
     }
     // 갈대·풀포기는 텍스처 자체가 초록이라 밝기와 계절만 얹는다
-    this.tuftMaterial.color.setRGB(1, 1, 1)
+    this.tuftMaterial.color.copy(this.tuftTint)
       .lerp(new THREE.Color('#e0c060'), appearance.autumn * 0.6)
       .multiplyScalar(0.55 + appearance.foliageLight * 0.5)
     this.shoreMaterial.opacity = 0.22 + b.wind * 0.18 + b.rain * 0.1
@@ -2206,6 +2331,13 @@ export class World {
     const windowMat = new THREE.MeshStandardMaterial({ color: '#294c62', roughness: 0.28 })
     const trunkMat = new THREE.MeshStandardMaterial({ color: TRUNK_COLOR, flatShading: false, roughness: 0.95 })
     const birchMat = new THREE.MeshStandardMaterial({ color: BIRCH_COLOR, flatShading: false, roughness: 0.8 })
+    const paintedSmooth = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.75 })
+    const ice = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.3 })
+    const onBank = (geometry: THREE.BufferGeometry, material: THREE.Material, y = 0.7) => {
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.position.y = y
+      return mesh
+    }
     const random = seededRandom(`${this.course.id}:landmarks`)
 
     for (const lm of this.course.venue.landmarks) {
@@ -2530,7 +2662,7 @@ export class World {
         }
         case 'trees': {
           // 물가 숲: 줄기 없는 원뿔 무더기가 아니라 강변 나무와 같은 모델을 촘촘히 심는다.
-          const kinds: TreeKind[] = ['pine', 'oak', 'pine', 'maple', 'pine', 'oak', 'birch']
+          const kinds = this.biome.grove as readonly TreeKind[]
           for (let i = 0; i < kinds.length; i++) {
             const kind = kinds[i]!
             const leaf = kind === 'pine' ? 4 : kind === 'birch' ? 3 : (i % 2 === 0 ? 0 : 2)
@@ -2548,6 +2680,32 @@ export class World {
             b.position.set(0, 0.2, side * 5.5)
             g.add(b)
           }
+          break
+        }
+        // ── 사막·남극·아마존 (모델은 biomeModels.ts) — 땅 위의 것은 강둑 높이(0.7)에 올린다 ──
+        case 'pyramid': g.add(onBank(createPyramidGeometry(), painted)); g.position.z = BANK_Z + 45; break
+        case 'obelisk': {
+          for (const side of [1, -1]) {
+            const obelisk = onBank(createObeliskGeometry(), painted)
+            obelisk.position.z = side * (BANK_Z + 3.5)
+            g.add(obelisk)
+          }
+          break
+        }
+        case 'temple': g.add(onBank(createTempleGeometry(), painted)); g.position.z = BANK_Z + 12; break
+        case 'camp': g.add(onBank(createCampGeometry(), paintedSmooth)); g.position.z = BANK_Z + 7; break
+        case 'iceberg': g.add(onBank(createIcebergGeometry(Math.round(random() * 1e6)), ice, 0)); g.position.z = BANK_Z + 15; break
+        case 'icearch': g.add(onBank(createIceArchGeometry(), ice, 0)); break
+        case 'station': g.add(onBank(createStationGeometry(), painted)); g.position.z = BANK_Z + 9; break
+        case 'colony': g.add(onBank(createColonyGeometry(Math.round(random() * 1e6)), paintedSmooth, 0.85)); g.position.z = BANK_Z + 1.5; break
+        case 'village': g.add(onBank(createVillageGeometry(), painted)); g.position.z = BANK_Z + 5; break
+        case 'waterfall': g.add(onBank(createWaterfallGeometry(Math.round(random() * 1e6)), painted)); g.position.z = BANK_Z + 10; break
+        case 'ziggurat': g.add(onBank(createZigguratGeometry(), painted)); g.position.z = BANK_Z + 20; break
+        case 'bigtree': {
+          const tree = createTree('kapok', this.foliage[2]!.material, trunkMat, birchMat, random() * Math.PI * 2)
+          tree.position.set(0, 0.7, BANK_Z + 8)
+          tree.scale.setScalar(2.3)
+          g.add(tree)
           break
         }
       }
@@ -2656,7 +2814,9 @@ export class World {
       const along = wrappedLoopX(node.baseX, distance, node.span, -node.span * 0.35)
       this.placeOnPath(node.obj, distance + along, node.baseZ, node.baseYaw)
       node.obj.position.y = node.baseY
-      const supple = node.kind === 'poplar' || node.kind === 'birch' ? 1.8 : node.kind === 'willow' ? 1.3 : 0.8
+      // 얼음과 선인장은 바람에 흔들리지 않는다
+      const supple = node.kind === 'icespire' || node.kind === 'cactus' ? 0
+        : node.kind === 'poplar' || node.kind === 'birch' || node.kind === 'palm' ? 1.8 : node.kind === 'willow' ? 1.3 : 0.8
       node.obj.rotation.z = Math.sin(animationTimeSec * 1.5 + node.phase)
         * (0.02 + wind * 0.04) * supple
     }
@@ -2739,7 +2899,8 @@ export class World {
         this.path, distance, along, lateral, PLAYER_LANE_OFFSET,
       )
       const proximity = Math.hypot(relative.x, relative.z)
-      if (proximity < this.nearby.duck.distance) {
+      // 얼음 조각은 울지 않는다
+      if (node.kind !== 'floe' && proximity < this.nearby.duck.distance) {
         this.nearby.duck.distance = proximity
         this.nearby.duck.pan = THREE.MathUtils.clamp(relative.z / 14, -1, 1)
       }
@@ -2781,7 +2942,7 @@ export class World {
     // 갈대는 물가선을 따라, 풀포기는 강둑 위에 되풀이된다. 바람에 기운다.
     const sway = 0.04 + wind * 0.12
     const placeTufts = (mesh: THREE.InstancedMesh, layout: TuftPlacement[], span: number, minX: number) => {
-      const visible = Math.round(layout.length * this.vegetationScale)
+      const visible = Math.round(layout.length * this.vegetationScale * this.biome.tufts.amount)
       for (let i = 0; i < layout.length; i++) {
         const item = layout[i]!
         const along = wrappedLoopX(item.baseX, distance, span, minX)

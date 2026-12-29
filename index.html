@@ -256,6 +256,9 @@
   .tier-hint { color: var(--muted); font-size: 13px; text-align: center; margin: 0 0 28px; }
   /* 플레이 모드 — 목표 페이스 티어와 같은 알약 버튼. 셋뿐이라 폭을 제한한다 */
   .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; max-width: 640px; }
+  .venues { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 28px; }
+  @media (max-width: 640px) { .venues { grid-template-columns: repeat(3, 1fr); } }
+  .venue span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .mode-hint { text-align: left; max-width: 640px; line-height: 1.55; }
   .avatars { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 28px; max-width: 420px; }
   .avatar b { font-size: 17px; }
@@ -1377,6 +1380,10 @@
     <h2>플레이 모드</h2>
     <div class="modes" id="modes" role="group" aria-label="플레이 모드"></div>
     <p class="tier-hint mode-hint" id="mode-hint"></p>
+
+    <!-- 장소: 풍경만 바꾼다 (main.ts renderVenues). 코스의 운동 구성·기록은 그대로다 -->
+    <h2>장소</h2>
+    <div class="venues" id="venues" role="group" aria-label="장소"></div>
 
     <h2>코스</h2>
     <div class="courses" id="courses"></div>

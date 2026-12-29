@@ -6,6 +6,7 @@ import { createPowerZones, PowerZoneTracker, type ZoneEvent } from '../game/powe
 import { createCheckpoints, CheckpointTracker, type CheckpointPass } from '../game/checkpoints'
 import { SwanCrossing, type SwanEvent } from '../game/wildlife'
 import { WeatherBonusTracker } from '../game/weatherBonus'
+import { biomeSpec } from '../game/biome'
 import { profileSections } from '../game/profile'
 import { Cox, type CoxEvent } from '../game/cox'
 import { HrZoneGauge, loadMaxHr, targetZoneForTier, type HrEvent } from '../game/hrZone'
@@ -114,7 +115,7 @@ export class Arcade {
     this.zones = new PowerZoneTracker(createPowerZones(seed, o.course.profile, D))
     this.checkpoints = new CheckpointTracker(createCheckpoints(o.course.venue.landmarks, o.total))
     this.swans = new SwanCrossing(seed, D)
-    this.weather = new WeatherBonusTracker(seed, D, profileSections(o.course.profile, D))
+    this.weather = new WeatherBonusTracker(seed, D, profileSections(o.course.profile, D), biomeSpec(o.course.venue.biome).weather)
     this.cox = new Cox(seed)
     this.hr = new HrZoneGauge(loadMaxHr(), targetZoneForTier(o.tierId))
     this.ledger = new CoinLedger()
