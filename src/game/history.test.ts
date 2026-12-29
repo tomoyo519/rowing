@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
   loadHistory, saveRecord, deleteRecord, clearHistory,
-  personalBest, totals, thinCurve, lifetimeTotals, LIFETIME_KEY, type SessionRecord,
+  personalBest, totals, thinCurve, lifetimeTotals, modeTag, LIFETIME_KEY, type SessionRecord,
 } from './history'
 
 // node 환경엔 localStorage가 없다 — 최소 구현으로 대체
@@ -23,6 +23,27 @@ const rec = (over: Partial<SessionRecord> = {}): SessionRecord => ({
   durationSec: 1800, baseSplit: 145, elapsed: 1800, distance: 6200,
   avgSplit: 145, avgSpm: 26, avgPower: 200, strokeCount: 780,
   gap: 12, completed: true, curve: [], ...over,
+})
+
+describe('모드 꼬리표', () => {
+  it('클래식(또는 모드가 생기기 전 기록)은 비어 있다', () => {
+    expect(modeTag({})).toBe('')
+    expect(modeTag({ mode: 'classic', modeScore: 0 })).toBe('')
+  })
+
+  it('모드마다 점수의 뜻이 다르다 — 잡힌 횟수·추월 수·순위·이긴 횟수', () => {
+    expect(modeTag({ mode: 'shark', modeScore: 2 })).toBe('상어 · 잡힘 2회')
+    expect(modeTag({ mode: 'chase', modeScore: 3 })).toBe('추월 3명')
+    expect(modeTag({ mode: 'regatta', modeScore: 1 })).toBe('레가타 1위')
+    expect(modeTag({ mode: 'regatta', modeScore: 4 })).toBe('레가타 4위')
+    expect(modeTag({ mode: 'duel', modeScore: 5 })).toBe('결투 5승')
+    expect(modeTag({ mode: 'duel' })).toBe('결투 0승')
+  })
+
+  it('레가타 기록에 순위가 없으면 0위라고 하지 않고 모드 이름만 적는다', () => {
+    expect(modeTag({ mode: 'regatta' })).toBe('레가타')
+    expect(modeTag({ mode: 'regatta', modeScore: 0 })).toBe('레가타')
+  })
 })
 
 describe('저장/불러오기', () => {

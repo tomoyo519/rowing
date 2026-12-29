@@ -254,8 +254,9 @@
   .tier b { display: block; font-size: 15px; margin-bottom: 3px; }
   .tier span { font-size: 11px; color: var(--muted); font-family: var(--num); }
   .tier-hint { color: var(--muted); font-size: 13px; text-align: center; margin: 0 0 28px; }
-  /* 플레이 모드 — 목표 페이스 티어와 같은 알약 버튼. 셋뿐이라 폭을 제한한다 */
-  .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; max-width: 640px; }
+  /* 플레이 모드 — 목표 페이스 티어와 같은 알약 버튼. 다섯이라 넓은 화면은 한 줄, 좁은 화면은 세 칸씩 두 줄 */
+  .modes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; }
+  @media (max-width: 640px) { .modes { grid-template-columns: repeat(3, 1fr); } }
   .venues { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 28px; }
   @media (max-width: 640px) { .venues { grid-template-columns: repeat(3, 1fr); } }
   .venue span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -1381,7 +1382,7 @@
     <div class="tiers" id="tiers"></div>
     <p class="tier-hint" id="tier-hint"></p>
 
-    <!-- 플레이 모드: 코스 위에 얹는 게임 요소. 상어·라이벌은 목표 페이스를 기준으로 움직여 코스 강도가 그대로 적용된다 -->
+    <!-- 플레이 모드: 코스 위에 얹는 게임 요소. 상대(상어·라이벌·레가타의 배들·도전자)는 목표 페이스를 기준으로 움직여 코스 강도가 그대로 적용된다 -->
     <h2>플레이 모드</h2>
     <div class="modes" id="modes" role="group" aria-label="플레이 모드"></div>
     <p class="tier-hint mode-hint" id="mode-hint"></p>
@@ -1569,7 +1570,7 @@
         <div class="gap-chip glass" id="gap-chip"><small id="gap-k">페이스 보트</small><b class="num" id="s-gap">—</b></div>
         <!-- 페이스 보트가 60m 넘게 벌어지면 뜬다: 최근 1분의 내 페이스를 목표로 삼고 페이스 보트를 옆으로 부른다 (Session.syncPace) -->
         <button class="pace-sync" id="pace-sync" type="button" hidden>내 페이스로 맞추기</button>
-        <!-- 상어 모드의 잡힌 횟수 / 추월 모드의 추월 수 -->
+        <!-- 상어 모드의 잡힌 횟수 / 추월 모드의 추월 수 / 레가타의 순위 / 스프린트 결투의 전적 -->
         <div class="gap-chip glass score" id="mode-chip"><small id="mode-chip-k"></small><b class="num" id="mode-chip-v">0</b></div>
         <div class="gap-chip glass ghost" id="ghost-gap"><small>내 최고</small><b class="num" id="s-ghost-gap">—</b></div>
       </div>
@@ -1582,9 +1583,13 @@
     <!-- 보트 머리 위 이름표 — 옆 보트가 무엇인지 (view.actorTags → raceHud.setBoatTags) -->
     <div class="boat-tag" id="tag-pace" hidden>목표 페이스</div>
     <div class="boat-tag rival" id="tag-rival" hidden>라이벌</div>
+    <!-- 레가타의 상대 세 척 (REGATTA_BOATS 순서) -->
+    <div class="boat-tag" id="tag-fleet-0" hidden></div>
+    <div class="boat-tag" id="tag-fleet-1" hidden></div>
+    <div class="boat-tag" id="tag-fleet-2" hidden></div>
     <!-- 뒤 보기: 페이스 보트·지나간 라이벌이 뒤에 있을 때만 (view.ts) -->
     <div class="mirror-view" id="mirror-view" aria-label="뒤 보기"><span>뒤 보기 · 가까운 보트가 나</span></div>
-    <!-- 모드 사건 알림: 상어 경고·물림, 라이벌 버팀·추월 -->
+    <!-- 모드 사건 알림: 상어 경고·물림, 라이벌 버팀·추월, 레가타 순위 변화, 결투 시작·결과 -->
     <div class="mode-toast" id="mode-toast" aria-live="assertive"><b id="mode-toast-t"></b><span id="mode-toast-s"></span></div>
 
     <div class="linkbar" id="linkbar">

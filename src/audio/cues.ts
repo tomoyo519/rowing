@@ -109,6 +109,56 @@ export class AudioCues {
     this.say(`추월! ${passed}명째`)
   }
 
+  /** 레가타: 한 척을 제치고 순위가 올랐다 — 두 음이 올라간다 */
+  rankUp(rank: number) {
+    this.tone(660, 0.12, 0.55)
+    this.tone(990, 0.24, 0.55, 0.12)
+    this.say(`${rank}위`)
+  }
+
+  /** 레가타: 한 척에게 따라잡혀 순위가 내려갔다 — 두 음이 내려간다 */
+  rankDown(rank: number) {
+    this.tone(420, 0.14, 0.5)
+    this.tone(300, 0.26, 0.5, 0.14)
+    this.say(`${rank}위`)
+  }
+
+  /** 레가타: 막판 스퍼트형 배가 속도를 올린다. @param subject 조사까지 붙인 이름 ('추격자가') */
+  fleetSurge(subject: string) {
+    this.tone(500, 0.10, 0.5)
+    this.tone(500, 0.10, 0.5, 0.14)
+    this.say(`${subject} 스퍼트를 시작합니다`)
+  }
+
+  /** 결투: 도전자가 뒤에서 올라온다 — 같은 음 셋이 다가온다 */
+  duelReady() {
+    this.tone(440, 0.09, 0.45)
+    this.tone(440, 0.09, 0.5, 0.16)
+    this.tone(440, 0.09, 0.55, 0.32)
+    this.say('도전자가 나타났습니다')
+  }
+
+  /** 결투 시작 — 출발 신호처럼 길게 한 음 */
+  duelGo() {
+    this.tone(880, 0.42, 0.6)
+    this.say('출발')
+  }
+
+  /** 결투에서 이겼다 */
+  duelWon(wins: number) {
+    this.tone(660, 0.12, 0.55)
+    this.tone(880, 0.12, 0.55, 0.12)
+    this.tone(1320, 0.3, 0.55, 0.24)
+    this.say(`승리! ${wins}승`)
+  }
+
+  /** 결투에서 졌다 — 꾸짖지 않는 낮은 두 음 */
+  duelLost() {
+    this.tone(330, 0.16, 0.5)
+    this.tone(262, 0.3, 0.5, 0.16)
+    this.say('아쉽습니다')
+  }
+
   /** 음소거 시 진행 중인 발화를 즉시 끊는다 */
   stopSpeech() {
     try { window.speechSynthesis?.cancel() } catch { /* 무시 */ }

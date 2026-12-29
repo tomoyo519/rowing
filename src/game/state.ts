@@ -8,7 +8,8 @@ import type { GhostTrack } from './ghost'
 import { isScaled, paceUnit } from './paceScale'
 import { GAUGE_TOLERANCE } from './paceGauge'
 import {
-  RivalChase, SharkChase, type GameModeId, type ModeEvent, type RivalView, type SharkView,
+  DUEL_AFTER_SYNC_SEC, RegattaRace, RivalChase, SharkChase, SprintDuel,
+  type DuelView, type GameModeId, type ModeEvent, type RegattaView, type RivalView, type SharkView,
 } from './modes'
 
 /**
@@ -266,6 +267,10 @@ export interface Metrics {
   shark: SharkView | null
   /** 추월 레이스 모드의 라이벌. 다른 모드면 null */
   rival: RivalView | null
+  /** 레가타 모드의 순위와 상대 세 척. 다른 모드면 null */
+  regatta: RegattaView | null
+  /** 스프린트 결투 모드의 도전자와 전적. 다른 모드면 null */
+  duel: DuelView | null
 }
 
 export type StallReason = null | 'link' | 'nodata'
@@ -301,6 +306,8 @@ export class Session {
   /**
    * 따라오기 (맞춤 티어): 켜면 페이스 보트가 PACE_FOLLOW_GAP_M 넘게 벌어질 때마다 내 페이스에 다시 맞춰 옆으로 데려온다.
    * 첫 자동 맞춤(autoPaceAt)이 걸려 있으면 그게 끝난 뒤부터 본다.
+   * 레가타·결투에는 페이스 보트가 보이지 않지만 같은 차이를 재고 있다 — 그만큼 벌어지면 목표가 내 페이스와 어긋난 것이니
+   * 목표를 다시 잡고 배들·도전자가 그 페이스에서 겨루게 한다 (regroupModes).
    */
   followPace = false
   /** 따라오기를 다시 시도할 수 있는 시각 (초) */
@@ -397,6 +404,10 @@ export class Session {
   readonly shark: SharkChase | null
   /** 추월 레이스 모드의 라이벌 */
   readonly rival: RivalChase | null
+  /** 레가타 모드의 상대 세 척 — 목표 페이스 기준선 앞뒤에서 저마다의 운영으로 달린다 */
+  readonly regatta: RegattaRace | null
+  /** 스프린트 결투 모드의 도전자 */
+  readonly duel: SprintDuel | null
   /** 모드가 내보낸 사건. main.ts가 프레임마다 가져가 소리·알림으로 바꾼다 */
   private modeEvents: ModeEvent[] = []
 
@@ -416,6 +427,8 @@ export class Session {
     // 상어의 덮치는 시각과 라이벌의 버릇은 날씨 seed에서 나온다 — 같은 seed면 같은 레이스가 재현된다
     this.shark = mode === 'shark' ? new SharkChase(this.weatherSeed) : null
     this.rival = mode === 'chase' ? new RivalChase(this.weatherSeed) : null
+    this.regatta = mode === 'regatta' ? new RegattaRace(this.weatherSeed) : null
+    this.duel = mode === 'duel' ? new SprintDuel(this.weatherSeed) : null
   }
 
   start() {
@@ -451,6 +464,8 @@ export class Session {
     // 상어·라이벌도 출발선에서 함께 기다린다 (대기 중엔 update()가 움직이지 않는다)
     this.shark?.start(0)
     this.rival?.start(0)
+    this.regatta?.start(0)
+    this.duel?.start(0)
     this.modeEvents.length = 0
   }
 
@@ -504,7 +519,17 @@ export class Session {
     const base = this.setBaseSplit(split * meanIntensityBetween(this.course.profile, end.t, rows[rows.length - 1]!.t))
     const gap = this.lead
     this.placeAlongside(kind !== 'calibrate')
+    this.regroupModes()
     return { base, split, kind, gap }
+  }
+
+  /**
+   * 목표 페이스를 내 페이스로 새로 잡았다 (자동 맞춤·따라오기·눈금 지킴). 그때까지 맞지 않는 목표로 달린 레가타의 배들과
+   * 결투 중인 도전자는 벌어진 거리를 버리고 내 옆에서 다시 겨룬다 — 클래식에서 페이스 보트를 옆으로 데려오는 것과 같다.
+   */
+  private regroupModes() {
+    this.regatta?.regroup(this.chaseDistance)
+    this.duel?.regroup(this.chaseDistance)
   }
 
   /**
@@ -627,6 +652,7 @@ export class Session {
     const gap = this.lead
     const base = this.setBaseSplit(mine * this.intensity)
     this.placeAlongside(false)
+    this.regroupModes()
     this.autoPaceAt = Math.max(AUTO_PACE_AT_SEC, this.elapsed + AUTO_PACE_SKIP_SEC)
     this.pendingPaceSync = { base, split: mine, kind: 'scale', gap }
   }
@@ -1171,6 +1197,18 @@ export class Session {
     // 상어·라이벌은 페이스 보트와 같은 목표 속도를 기준으로, 내 화면 속도 적분 거리를 쫓는다 — 구간 강도가 그대로 먹는다
     if (this.shark) this.modeEvents.push(...this.shark.update(dt, this.elapsed, k * this.paceTarget(), this.chaseDistance))
     if (this.rival) this.modeEvents.push(...this.rival.update(dt, this.elapsed, k * this.paceTarget(), this.chaseDistance))
+    // 레가타의 배들은 코스 진행률에 따라 자리를 옮긴다 — 연장 중에는 결승선의 자리를 지킨 채 목표 속도로 간다
+    if (this.regatta) {
+      const progress = Math.min(1, this.elapsed / this.course.durationSec)
+      const events = this.regatta.update(dt, this.elapsed, k * this.paceTarget(), this.chaseDistance, progress)
+      // 목표를 아직 재는 중(자동 맞춤 전)의 순위 변화는 알리지 않는다 — 맞지 않는 목표로 벌어진 것이고, 맞추면 다시 옆에서 겨룬다
+      this.modeEvents.push(...(this.autoPaceAt === null ? events : events.filter(e => e.kind !== 'regatta-rank')))
+    }
+    // 결투는 끝까지 치를 시간이 남았을 때만 건다. 목표를 아직 재는 중이면 그게 끝난 뒤로 미룬다
+    if (this.duel) {
+      if (this.autoPaceAt !== null) this.duel.notBefore(this.autoPaceAt + DUEL_AFTER_SYNC_SEC)
+      this.modeEvents.push(...this.duel.update(dt, this.elapsed, k * this.paceTarget(), this.chaseDistance, this.durationSec - this.elapsed))
+    }
 
     const sec = Math.floor(this.elapsed)
     if (sec !== this.lastTrackAt) {
@@ -1197,13 +1235,17 @@ export class Session {
 
     // 따라오기: 페이스 보트가 화면 밖으로 벌어지면 내 페이스에 다시 맞춘다 (첫 자동 맞춤이 끝난 뒤부터, 끝나기 직전은 빼고).
     // 돌아본 구간에 쉬어서 페이스를 못 쟀으면, 다시 젓기 시작한 뒤에 자리만 옆으로 옮긴다.
+    // 결투에서는 스프린트가 섞이지 않은 구간으로만 잰다 — 스프린트 페이스가 목표가 되면 다음 도전자는 그보다도 빠르다
     if (
       this.followPace && this.autoPaceAt === null && Math.abs(this.lead) >= PACE_FOLLOW_GAP_M
       && this.elapsed >= this.nextFollowAt && this.durationSec - this.elapsed > PACE_FOLLOW_QUIET_END_SEC
+      && (!this.duel || this.duel.calmFor(this.elapsed, PACE_SYNC_WINDOW_SEC))
     ) {
       const synced = this.syncPace(PACE_SYNC_WINDOW_SEC, 0, 'follow') ?? this.rejoinPace()
       if (synced) this.pendingPaceSync = synced
       else this.nextFollowAt = this.elapsed + PACE_FOLLOW_RETRY_SEC
+      // 목표가 바뀌었으면 다음 도전자는 그 알림이 지나간 뒤에 온다 (자동 맞춤 때와 같다)
+      if (synced && synced.split !== null) this.duel?.notBefore(this.elapsed + DUEL_AFTER_SYNC_SEC)
     }
 
     if (this.elapsed >= this.durationSec) {
@@ -1318,6 +1360,8 @@ export class Session {
       mode: this.mode,
       shark: this.shark ? this.shark.view(this.chaseDistance) : null,
       rival: this.rival ? this.rival.view(this.chaseDistance) : null,
+      regatta: this.regatta ? this.regatta.view(this.chaseDistance) : null,
+      duel: this.duel ? this.duel.view(this.chaseDistance) : null,
     }
   }
 

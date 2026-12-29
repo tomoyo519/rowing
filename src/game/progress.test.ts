@@ -245,6 +245,19 @@ describe('배지', () => {
     expect(ids(buildBoost(input(rec({ mode: 'shark', modeScore: 0, gap: 50 }))))).not.toContain('pace')
   })
 
+  it('레가타는 완주해서 1위일 때만, 결투는 한 번이라도 이기면 배지를 준다', () => {
+    expect(ids(buildBoost(input(rec({ mode: 'regatta', modeScore: 1 }))))).toContain('regatta')
+    expect(buildBoost(input(rec({ mode: 'regatta', modeScore: 1 }))).badges.find(b => b.id === 'regatta')!.label).toBe('레가타 우승')
+    expect(ids(buildBoost(input(rec({ mode: 'regatta', modeScore: 2 }))))).not.toContain('regatta')
+    // 중간에 그만둔 순간 1위였던 것은 우승이 아니다
+    expect(ids(buildBoost(input(rec({ mode: 'regatta', modeScore: 1, completed: false }))))).not.toContain('regatta')
+    expect(buildBoost(input(rec({ mode: 'duel', modeScore: 4 }))).badges.find(b => b.id === 'duel')!.detail).toBe('4승')
+    expect(ids(buildBoost(input(rec({ mode: 'duel', modeScore: 0 }))))).not.toContain('duel')
+    // 페이스 보트가 없는 모드라 '페이스 보트 승리'는 주지 않는다
+    expect(ids(buildBoost(input(rec({ mode: 'regatta', modeScore: 3, gap: 50 }))))).not.toContain('pace')
+    expect(ids(buildBoost(input(rec({ mode: 'duel', modeScore: 0, gap: 50 }))))).not.toContain('pace')
+  })
+
   it('연속 운동과 이번 주 횟수', () => {
     const earlier = [
       rec({ at: '2026-12-21T11:00:00.000Z' }),

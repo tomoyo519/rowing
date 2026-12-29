@@ -34,6 +34,12 @@ export const PACE_LANE_OFFSET = -4.0
  * 정확히 뒤에 두면 추격 카메라 축에 가려 지느러미가 안 보이고, 노 끝(2.75m)은 피해야 한다.
  */
 export const SHARK_LANE_OFFSET = PLAYER_LANE_OFFSET - 1.6
+/**
+ * 레가타 모드의 상대 세 척의 레인 — modes.ts의 REGATTA_BOATS와 같은 차례다.
+ * 첫 배는 페이스 레인(내 옆), 나머지는 그 바깥과 내 바깥. 레인 사이는 6m 이상이라 노 끝(2.75m)이 서로 닿지 않고,
+ * 가장 바깥 노 끝도 물가선(강 중심에서 약 13.8m)과 갈대에서 1m쯤 떨어져 있다.
+ */
+export const FLEET_LANE_OFFSETS: readonly number[] = [PACE_LANE_OFFSET, PACE_LANE_OFFSET - 6, PLAYER_LANE_OFFSET + 6.4]
 
 function hashString(value: string) {
   let hash = 2166136261

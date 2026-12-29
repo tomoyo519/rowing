@@ -44,7 +44,7 @@ export interface SessionRecord {
   curve: { t: number; split: number }[]
   /** 플레이 모드. 없으면 클래식 (모드가 생기기 전 기록) */
   mode?: GameModeId
-  /** 모드 점수 — 상어: 잡힌 횟수, 추월: 추월한 수 */
+  /** 모드 점수 — 상어: 잡힌 횟수, 추월: 추월한 수, 레가타: 들어온 순위(1~4), 결투: 이긴 횟수 */
   modeScore?: number
   /** 이 세션에서 번 코인 (재미 요소). 없으면 코인이 생기기 전 기록 */
   coins?: number
@@ -71,6 +71,9 @@ export interface SessionRecord {
 export function modeTag(r: Pick<SessionRecord, 'mode' | 'modeScore'>): string {
   if (r.mode === 'shark') return `상어 · 잡힘 ${r.modeScore ?? 0}회`
   if (r.mode === 'chase') return `추월 ${r.modeScore ?? 0}명`
+  // 레가타의 점수는 순위(1~4)다 — 순위가 안 남은 기록은 모드 이름만 적는다
+  if (r.mode === 'regatta') return r.modeScore ? `레가타 ${r.modeScore}위` : '레가타'
+  if (r.mode === 'duel') return `결투 ${r.modeScore ?? 0}승`
   return ''
 }
 

@@ -14,6 +14,7 @@ import { splitToSpeed } from '../game/physics'
 import { StrokeEngine } from '../game/stroke'
 import {
   createCoursePath,
+  FLEET_LANE_OFFSETS,
   localPathPoint,
   PACE_LANE_OFFSET,
   PLAYER_LANE_OFFSET,
@@ -58,8 +59,25 @@ const TAG_HEIGHT = 1.4
 export interface TagPoint { x: number; y: number }
 export interface ActorTags {
   pace: TagPoint | null
+  /** 추월 레이스의 라이벌 또는 스프린트 결투의 도전자 */
   rival: TagPoint | null
+  /** 레가타의 상대 세 척 (REGATTA_BOATS 순서). 다른 모드면 빈 배열 */
+  fleet: (TagPoint | null)[]
 }
+
+/**
+ * 레가타의 상대 세 척 (REGATTA_BOATS 순서: 메트로놈·돌풍·추격자). 초록·진홍·보라 —
+ * 플레이어의 흰색·페이스 보트의 회색과 겹치지 않고 서로도 한눈에 갈린다.
+ * 진홍·보라는 추월 레이스의 라이벌 색을 빌리되 배는 셋 다 레이싱 셸이다 — 같은 배로 겨루는 순위 싸움이라서.
+ */
+const COLORS_FLEET: RigColors[] = [
+  {
+    hull: '#1d5a44', trim: '#d6efe2', jersey: '#3fb984', shorts: '#16332a', skin: '#c98f66',
+    hair: '#2a1a12', cap: '#1d5a44', oar: '#17302a', blade: '#3fb984',
+  },
+  { ...COLORS_RIVALS[0]!, shape: 'shell' },
+  { ...COLORS_RIVALS[1]!, shape: 'shell' },
+]
 
 const _tag = new THREE.Vector3()
 /**
@@ -234,13 +252,19 @@ export class View {
   /**
    * 추월 레이스의 라이벌 두 벌. 추월하면 지나간 배는 제 속도로 뒤로 멀어지고
    * 다른 벌이 새 라이벌로 앞에 선다 — 한 벌로 순간이동시키면 눈에 띈다.
+   * 스프린트 결투의 도전자도 이 두 벌을 결투마다 번갈아 쓴다.
    */
   private rivals: Rig[] = []
   private rivalStrokes: StrokeEngine[] = []
   private rivalSpeeds: number[] = []
-  /** 지금 라이벌이 쓰는 벌 (0/1). 추월할 때마다 바뀐다 */
+  /** 지금 라이벌(도전자)이 쓰는 벌 (0/1). 추월할 때마다, 결투마다 바뀐다 */
   private rivalSlot = 0
+  /** 마지막으로 본 라이벌 번호 (결투에서는 도전자의 차례) */
   private rivalIndex = -1
+  /** 레가타의 상대 세 척 — 제 레인(FLEET_LANE_OFFSETS)에서 끝까지 함께 달린다 */
+  private fleet: Rig[] = []
+  private fleetStrokes: StrokeEngine[] = []
+  private fleetSpeeds: number[] = []
   private camShake = 0
   private frameZ = 0
   private turnStrength = 0
@@ -305,8 +329,8 @@ export class View {
       this.world.enableLayer(SHARK_VIEW_LAYER)
       enableLayer(this.player.group, SHARK_VIEW_LAYER)
       enableLayer(this.shark.group, SHARK_VIEW_LAYER)
-    } else if (session.mode === 'chase') {
-      // 라이벌은 체형도 번갈아 다르다 — 추월할 때마다 다른 사람이 나타난다
+    } else if (session.mode === 'chase' || session.mode === 'duel') {
+      // 라이벌(결투에서는 도전자)은 체형도 번갈아 다르다 — 추월할 때마다, 결투마다 다른 사람이 나타난다
       for (let i = 0; i < 2; i++) {
         const rig = new Rig(COLORS_RIVALS[i]!, 1, 5.3 + i * 1.8, i === 0 ? 'female' : 'male')
         rig.group.visible = false
@@ -318,6 +342,19 @@ export class View {
         stroke.phase = 0.3 + i * 0.45
         this.rivalStrokes.push(stroke)
         this.rivalSpeeds.push(0)
+      }
+    } else if (session.mode === 'regatta') {
+      // 세 척이 출발선부터 나란히 선다. 젓는 위상을 서로 어긋나게 둬야 한 몸처럼 보이지 않는다
+      for (let i = 0; i < FLEET_LANE_OFFSETS.length; i++) {
+        const rig = new Rig(COLORS_FLEET[i % COLORS_FLEET.length]!, 1, 9.1 + i * 1.8, i === 1 ? 'female' : 'male')
+        this.world.scene.add(rig.group)
+        this.fleet.push(rig)
+        const stroke = new StrokeEngine(21 + i)
+        stroke.onSample(26, undefined, 0)
+        stroke.spm = 26
+        stroke.phase = 0.15 + i * 0.3
+        this.fleetStrokes.push(stroke)
+        this.fleetSpeeds.push(0)
       }
     }
 
@@ -332,6 +369,7 @@ export class View {
       enableLayer(this.player.group, SHARK_VIEW_LAYER)
       if (this.pace) enableLayer(this.pace.group, SHARK_VIEW_LAYER)
       for (const rival of this.rivals) enableLayer(rival.group, SHARK_VIEW_LAYER)
+      for (const boat of this.fleet) enableLayer(boat.group, SHARK_VIEW_LAYER)
     }
 
     // 보트들은 수면에 비친다 — 강 장면이 진짜로 보이는 가장 큰 단서
@@ -339,6 +377,7 @@ export class View {
     if (this.pace) markReflective(this.pace.group)
     if (this.shark) markReflective(this.shark.group)
     for (const rival of this.rivals) markReflective(rival.group)
+    for (const boat of this.fleet) markReflective(boat.group)
     applyAnisotropy(this.renderer)
     this.applyQuality(this.quality)
   }
@@ -579,6 +618,36 @@ export class View {
       this.placeSharkCamera()
     }
 
+    /**
+     * 상대 보트 한 척을 제 속도로 젓게 하고 내 보트 기준 자리에 둔다 (라이벌·도전자·레가타의 배들).
+     * @param speeds 평활한 속도를 담아 두는 배열과 그 안의 칸(index)
+     * @param gap    내 중심 − 이 배 중심 (m). 음수면 이 배가 앞
+     * @param lane   강 중심 기준 레인 (m)
+     * @param pullMin·pullMax 카메라를 당길 때 이 배의 옆 위치로 쳐 주는 범위 (내 보트 기준 m). 기본은 있는 그대로
+     */
+    const drive = (
+      rig: Rig, stroke: StrokeEngine, speeds: number[], index: number, gap: number, speed: number, lane: number,
+      pullMin = -Infinity, pullMax = Infinity,
+    ) => {
+      // 출발·추월 직후의 속도 변화는 평활한다 — 물결·항적이 튀지 않게
+      const prev = speeds[index] ?? 0
+      const v = prev + (speed - prev) * (1 - Math.exp(-dt / 0.6))
+      speeds[index] = v
+      if (running && v > 0.3) {
+        stroke.onSample(paceStrokeRate(v / splitToSpeed(session.worldBaseSplit), session.worldBaseSplit), undefined, timeSec * 1000)
+      } else {
+        stroke.coast()
+      }
+      stroke.update(dt)
+      rig.apply(stroke.pose(), dt, v)
+      const point = localPathPoint(this.path, m.distance, -gap, lane, PLAYER_LANE_OFFSET)
+      rig.group.position.x = point.x
+      rig.group.position.z = point.z
+      rig.group.rotation.y = -point.yaw
+      rig.group.visible = gap > -ACTOR_AHEAD_M && gap < ACTOR_BEHIND_M
+      if (Math.abs(gap) < FRAME_M) pull(-gap, Math.min(pullMax, Math.max(pullMin, rig.group.position.z)))
+    }
+
     // ── 라이벌 (추월 레이스) ─────────────────────────────────
     if (this.rivals.length && m.rival) {
       const rv = m.rival
@@ -589,30 +658,44 @@ export class View {
         this.rivalSpeeds[this.rivalSlot] = 0
       }
       const place = (slot: number, gap: number, speed: number) => {
-        const rig = this.rivals[slot]!
-        const stroke = this.rivalStrokes[slot]!
-        // 출발·추월 직후의 속도 변화는 평활한다 — 물결·항적이 튀지 않게
-        const prev = this.rivalSpeeds[slot] ?? 0
-        const v = prev + (speed - prev) * (1 - Math.exp(-dt / 0.6))
-        this.rivalSpeeds[slot] = v
-        if (running && v > 0.3) {
-          stroke.onSample(paceStrokeRate(v / splitToSpeed(session.worldBaseSplit), session.worldBaseSplit), undefined, timeSec * 1000)
-        } else {
-          stroke.coast()
-        }
-        stroke.update(dt)
-        rig.apply(stroke.pose(), dt, v)
-        const point = localPathPoint(this.path, m.distance, -gap, PACE_LANE_OFFSET, PLAYER_LANE_OFFSET)
-        rig.group.position.x = point.x
-        rig.group.position.z = point.z
-        rig.group.rotation.y = -point.yaw
-        rig.group.visible = gap > -ACTOR_AHEAD_M && gap < ACTOR_BEHIND_M
-        if (Math.abs(gap) < FRAME_M) pull(-gap, rig.group.position.z)
+        drive(this.rivals[slot]!, this.rivalStrokes[slot]!, this.rivalSpeeds, slot, gap, speed, PACE_LANE_OFFSET)
       }
       place(this.rivalSlot, rv.gap, running ? rv.speed : 0)
       const other = 1 - this.rivalSlot
       if (rv.previous) place(other, rv.previous.gap, rv.previous.speed)
       else this.rivals[other]!.group.visible = false
+    }
+
+    // ── 도전자 (스프린트 결투) ───────────────────────────────
+    // 결투마다 다른 벌을 쓴다. 도전자가 없는 동안(rest)에는 둘 다 숨긴다
+    if (this.rivals.length && m.duel) {
+      const dv = m.duel
+      const slot = dv.round % 2
+      if (dv.round !== this.rivalIndex) {
+        // 새 도전자는 내 속도에 맞춰 뒤에서 올라온다 — 0에서 올리면 첫 순간 노를 놓은 것처럼 보인다
+        this.rivalIndex = dv.round
+        this.rivalSlot = slot
+        this.rivalSpeeds[slot] = dv.speed
+      }
+      this.rivals[1 - slot]!.group.visible = false
+      if (dv.state === 'rest') this.rivals[slot]!.group.visible = false
+      else drive(this.rivals[slot]!, this.rivalStrokes[slot]!, this.rivalSpeeds, slot, dv.gap, running ? dv.speed : 0, PACE_LANE_OFFSET)
+    }
+
+    // ── 레가타: 상대 세 척이 제 레인에서 ─────────────────────
+    // 카메라는 클래식처럼 옆 레인(페이스 레인)까지만 따라간다. 네 척이 노 끝까지 차지하는 폭(25m)은 추격 카메라의 화면
+    // (화각 44°, 1194×834에서 내 보트 깊이에 약 13.6m)에 다 안 들어가서, 바깥 레인까지 가운데로 잡으면 내 보트가 화면 끝으로 밀려난다.
+    // 바깥 레인의 배는 앞서 있을 때 원근으로 화면에 들어오고, 뒤에 있을 때는 뒤 보기 창이 맡는다.
+    if (this.fleet.length && m.regatta) {
+      const boats = m.regatta.boats
+      for (let i = 0; i < this.fleet.length; i++) {
+        const boat = boats[i]
+        if (!boat) { this.fleet[i]!.group.visible = false; continue }
+        drive(
+          this.fleet[i]!, this.fleetStrokes[i]!, this.fleetSpeeds, i, boat.gap, running ? boat.speed : 0,
+          FLEET_LANE_OFFSETS[i]!, PACE_LANE_Z, 0,
+        )
+      }
     }
 
     // ── 뒤 보기: 가장 가까운 상대가 뒤에 있을 때만 ──────────
@@ -623,6 +706,14 @@ export class View {
     if (running) {
       if (this.pace) consider(m.gap, this.pace.group.position.z)
       if (m.rival?.previous && this.rivals.length) consider(m.rival.previous.gap, this.rivals[1 - this.rivalSlot]!.group.position.z)
+      // 도전자는 뒤에서 올라오고(ready), 결투가 끝나면 힘을 빼고 뒤로 처진다(leave) — 그동안 뒤 보기에 잡힌다
+      if (m.duel && m.duel.state !== 'rest' && this.rivals.length) consider(m.duel.gap, this.rivals[this.rivalSlot]!.group.position.z)
+      if (m.regatta) {
+        for (let i = 0; i < this.fleet.length; i++) {
+          const boat = m.regatta.boats[i]
+          if (boat) consider(boat.gap, this.fleet[i]!.group.position.z)
+        }
+      }
     }
     this.setMirror(behind)
 
@@ -672,6 +763,7 @@ export class View {
     return {
       pace: this.pace ? this.tagPoint(this.pace.group) : null,
       rival: this.rivals.length ? this.tagPoint(this.rivals[this.rivalSlot]!.group) : null,
+      fleet: this.fleet.map(boat => this.tagPoint(boat.group)),
     }
   }
 

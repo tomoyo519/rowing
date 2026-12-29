@@ -305,6 +305,8 @@ export function buildBoost(input: BoostInput): BoostModel {
   }
   if (rec.mode === 'shark' && rec.completed && (rec.modeScore ?? 0) === 0) add('shark', '상어 무사 탈출', '', 'teal')
   else if (rec.mode === 'chase' && (rec.modeScore ?? 0) > 0) add('chase', '라이벌 추월', `${rec.modeScore}명`, 'teal')
+  else if (rec.mode === 'regatta' && rec.completed && rec.modeScore === 1) add('regatta', '레가타 우승', '', 'teal')
+  else if (rec.mode === 'duel' && (rec.modeScore ?? 0) > 0) add('duel', '결투 승리', `${rec.modeScore}승`, 'teal')
   // 반올림해 0m면 이긴 게 아니라 나란히 들어온 것이다 — '승리 +0 m'라고 하지 않는다 (요약의 한 줄 평 "나란히 달렸어요"와 같은 기준)
   else if (!rec.mode && rec.completed && Math.round(rec.gap) >= 1) add('pace', '페이스 보트 승리', `+${Math.round(rec.gap)} m`, 'teal')
   if (input.track && rec.completed && isNegativeSplit(input.track)) add('negative', '후반 가속', '', 'teal')

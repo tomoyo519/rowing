@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { Session, AUTO_PACE_AT_SEC, PACE_FOLLOW_GAP_M } from './state'
+import type { PaceSync } from './state'
 import { COURSES } from './courses'
 import { thinCurve } from './history'
+import { REGATTA_LEASH_M, REGATTA_SIZE } from './modes'
+import type { GameModeId, ModeEvent } from './modes'
 import type { RowerSample } from '../types'
 
 /**
@@ -36,9 +39,13 @@ interface RunResult {
  * @param speed   콘솔이 거리로 드러내는 평균 속도 (m/s). 기본은 목표 2:15 그대로
  * @param spm     스트로크 레이트
  * @param prepare 출발 전에 세션을 손본다 (맞춤 페이스 켜기 등)
+ * @param race    플레이 모드와 그 seed(상대의 버릇이 seed에서 나온다), 알림마다 세션을 들여다보는 watch
  */
-function ride(console_: Console, hz = 2, minutes = 15, pause = true, speed = TRUE_SPEED, spm = SPM, prepare?: (s: Session) => void): RunResult {
-  const s = new Session(steady, TARGET)
+function ride(
+  console_: Console, hz = 2, minutes = 15, pause = true, speed = TRUE_SPEED, spm = SPM, prepare?: (s: Session) => void,
+  race: { mode?: GameModeId; seed?: string; watch?: (s: Session) => void } = {},
+): RunResult {
+  const s = new Session(steady, TARGET, null, race.seed, race.mode ?? 'classic')
   prepare?.(s)
   const dt = 1 / hz
   const frame = 1 / 60
@@ -71,6 +78,7 @@ function ride(console_: Console, hz = 2, minutes = 15, pause = true, speed = TRU
     truth.distance += truth.speed * dt
     emit()
     if (launchedAt === null && s.phase === 'running') launchedAt = truth.t
+    race.watch?.(s)
   }
   return { s, launchDelay: launchedAt ?? Infinity, truth }
 }
@@ -331,4 +339,92 @@ describe('EXCIDER ER 흉내 (스트로크 필드 없음 · 페이스가 거리�
       })
     })
   }
+})
+
+/**
+ * 레가타·결투 — 두 모드의 상대는 목표 페이스로 달린다. 목표가 내 페이스와 어긋난 채로 두면 상대가 수백 m 앞이나 뒤로 사라져
+ * 승부가 나지 않는다. 가운데 20초를 쉬었을 때와, 화면 페이스가 세션 내내 변하는 기기(EXCIDER)에서도 상대가 곁에 있는지 본다.
+ */
+describe('실기기 흉내: 레가타·결투 (15분, 가운데 20초 쉼)', () => {
+  const standard: Console = t => ({ ...base(t), instantaneousPace: paceOf(t.speed), instantaneousPower: Math.round(2.8 * t.speed ** 3) })
+  const excider = () => EXCIDER['거리가 매 패킷 조금씩 오른다']!.make()
+  /** 맞춤 티어에 참고할 기록이 없을 때: 1분 30초에 내 페이스를 재고, 그 뒤로 따라오기 */
+  const auto = (s: Session) => { s.autoPaceAt = AUTO_PACE_AT_SEC; s.followPace = true }
+
+  function race(mode: 'regatta' | 'duel', console_: Console, hz: number, speed: number, spm: number, prepare?: (s: Session) => void) {
+    /** 출발 30초 뒤부터 알림마다: 가장 가까운 배까지의 거리 (m), 그때(초)의 내 순위 */
+    const nearest: number[] = []
+    const ranks: { t: number; rank: number }[] = []
+    const events: ModeEvent[] = []
+    const syncs: PaceSync[] = []
+    const { s } = ride(console_, hz, 15, true, speed, spm, prepare, {
+      mode, seed: 'race',
+      watch: x => {
+        events.push(...x.drainModeEvents())
+        const sync = x.takePaceSync()
+        if (sync) syncs.push(sync)
+        const r = x.metrics().regatta
+        if (r && x.elapsed >= 30) {
+          nearest.push(Math.min(...r.boats.map(b => Math.abs(b.gap))))
+          ranks.push({ t: x.elapsed, rank: r.rank })
+        }
+      },
+    })
+    return { s, nearest, ranks, events, syncs }
+  }
+
+  it('레가타 · 표준 콘솔(고정 티어): 쉬는 동안 세 척이 지나가지만 맨 뒤 배가 고무줄 거리에서 기다린다', () => {
+    const { s, nearest, ranks, syncs } = race('regatta', standard, 2, TRUE_SPEED, SPM)
+    expect(syncs).toHaveLength(0)
+    expect(s.baseSplit).toBe(TARGET)
+    // 20초면 목표 속도로 74m — 고무줄이 없으면 세 척 모두 그만큼 달아나 남은 7분 동안 돌아오지 않는다
+    expect(nearest.length).toBeGreaterThan(1500)
+    expect(Math.max(...nearest)).toBeLessThan(REGATTA_LEASH_M + 1)
+    // 쉬기 전(7분 30초까지)에는 무리 안에서(1~3위), 쉰 뒤에는 맨 뒤에서
+    const before = ranks.filter(r => r.t < 15 * 60 / 2)
+    expect(before.length).toBeGreaterThan(800)
+    expect(Math.max(...before.map(r => r.rank))).toBeLessThan(REGATTA_SIZE)
+    const after = s.metrics().regatta!
+    expect(after.rank).toBe(REGATTA_SIZE)
+    expect(Math.max(...after.boats.map(b => b.gap))).toBeGreaterThan(-REGATTA_LEASH_M - 1)
+  })
+
+  it('레가타 · EXCIDER(맞춤): 화면 페이스가 변해도 따라오기가 목표를 다시 잡아 순위 싸움이 이어진다', () => {
+    const { s, nearest, ranks, events, syncs } = race('regatta', excider(), 1, EXCIDER_SPEED, EXCIDER_SPM, auto)
+    // 목표는 눈금 지킴 → 자동 맞춤 → 따라오기로 화면 페이스를 따라간다 (끝날 무렵 5:20대)
+    expect(syncs.map(x => x.kind).slice(0, 2)).toEqual(['scale', 'calibrate'])
+    expect(syncs.filter(x => x.kind === 'follow' && x.split !== null).length).toBeGreaterThanOrEqual(2)
+    expect(Math.abs(s.baseSplit - exciderPace(890))).toBeLessThan(40)
+    // 가장 가까운 배는 늘 고무줄 거리 안이다 — 수백 m 앞이나 뒤로 사라지지 않는다
+    expect(Math.max(...nearest)).toBeLessThan(REGATTA_LEASH_M + 1)
+    // 한 순위에 눌러앉지 않는다: 자동 맞춤 뒤로 순위가 여러 번 바뀌고, 선두도 꼴찌도 해 본다
+    const changes = events.filter(e => e.kind === 'regatta-rank')
+    expect(changes.length).toBeGreaterThanOrEqual(6)
+    expect(new Set(ranks.filter(r => r.t > AUTO_PACE_AT_SEC).map(r => r.rank)).size).toBeGreaterThanOrEqual(3)
+  })
+
+  it('결투 · EXCIDER(맞춤): 승부가 한 화면 안에서 난다 — 이기기도 지기도 한다', () => {
+    const { events } = race('duel', excider(), 1, EXCIDER_SPEED, EXCIDER_SPM, auto)
+    const results = events.flatMap(e => (e.kind === 'duel-result' ? [e] : []))
+    expect(results.length).toBeGreaterThanOrEqual(4)
+    // 따라오기가 없으면 목표가 화면 페이스에서 멀어질수록 도전자가 처져, 40초 결투의 차이가 100m를 넘는다
+    expect(Math.max(...results.map(r => Math.abs(r.margin)))).toBeLessThan(PACE_FOLLOW_GAP_M)
+    expect(results.some(r => r.won)).toBe(true)
+    expect(results.some(r => !r.won)).toBe(true)
+  })
+
+  it('결투 · 표준 콘솔: 목표대로만 저으면 지고, 결투 40초 동안 5% 빨리 저으면 이긴다', () => {
+    const cruise = race('duel', standard, 2, TRUE_SPEED, SPM)
+    const lost = cruise.events.flatMap(e => (e.kind === 'duel-result' ? [e] : []))
+    expect(lost.length).toBeGreaterThanOrEqual(4)
+    expect(lost.every(r => !r.won)).toBe(true)
+    // 진 차이는 도전자 배율만큼뿐이다 (×1.04로 40초 → 6m 안쪽)
+    expect(Math.max(...lost.map(r => -r.margin))).toBeLessThan(8)
+
+    const fast = race('duel', standard, 2, TRUE_SPEED * 1.05, SPM)
+    const results = fast.events.flatMap(e => (e.kind === 'duel-result' ? [e] : []))
+    expect(results[0]!.won).toBe(true)
+    // 이길수록 도전자가 빨라져(최대 ×1.12) 5%로는 다 이기지 못한다
+    expect(results.some(r => !r.won)).toBe(true)
+  })
 })

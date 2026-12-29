@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
-  kstDateKey, dateLabel, dailyChallenge, modeLabel, sanitizeNickname, loadNickname, saveNickname, deviceId,
+  kstDateKey, dateLabel, dailyChallenge, dailyMode, modeLabel, sanitizeNickname, loadNickname, saveNickname, deviceId,
+  DAILY_FIVE_MODES_FROM,
   submitDaily, fetchLeaderboard, NICKNAME_KEY, DEVICE_KEY, NICKNAME_MAX, type DailySubmission,
 } from './daily'
 import { COURSES, PACE_TIERS } from './courses'
@@ -99,6 +100,27 @@ describe('오늘의 도전', () => {
     expect(modes.size).toBe(3)
     expect(tiers.size).toBe(3)
     expect(courses.size).toBeGreaterThan(5)
+  })
+
+  it('레가타·스프린트 결투는 DAILY_FIVE_MODES_FROM부터 섞인다 — 그 전 날짜의 도전은 그대로다', () => {
+    const before = new Set<string>()
+    for (let d = 1; d <= 29; d++) before.add(dailyChallenge(`2026-12-${String(d).padStart(2, '0')}`).mode)
+    expect([...before].sort()).toEqual(['chase', 'classic', 'shark'])
+    // 같은 난수라도 날짜에 따라 모드가 달라진다
+    expect(dailyMode(0.9, '2026-12-29')).toBe('chase')
+    expect(dailyMode(0.9, DAILY_FIVE_MODES_FROM)).toBe('duel')
+    expect(dailyMode(0.5, '2026-11-10')).toBe('shark')
+    expect(dailyMode(0.5, '2027-01-10')).toBe('chase')
+    expect(dailyMode(0.7, '2027-01-10')).toBe('regatta')
+    expect(dailyMode(0, '2027-01-10')).toBe('classic')
+    expect(dailyMode(0.3, '2027-01-10')).toBe('shark')
+  })
+
+  it('그날부터는 두 달 안에 다섯 모드가 모두 나온다', () => {
+    const modes = new Set<string>()
+    const day = Date.UTC(2026, 11, 30)
+    for (let d = 0; d < 60; d++) modes.add(dailyChallenge(new Date(day + d * 86400_000).toISOString().slice(0, 10)).mode)
+    expect([...modes].sort()).toEqual(GAME_MODES.map(m => m.id).sort())
   })
 
   it('modeLabel은 모드 목록의 라벨을 쓴다', () => {

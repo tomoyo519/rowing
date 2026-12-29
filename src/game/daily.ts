@@ -25,6 +25,18 @@ export interface DailyChallenge {
   label: string
 }
 
+/**
+ * 이 날짜(KST)부터 오늘의 도전에 레가타·스프린트 결투가 섞인다. 그 전 날짜는 예전 세 모드 그대로다 —
+ * 두 모드를 배포한 날(2026-12-29)의 도전이 하루 중간에 바뀌지 않고, 지난 순위표의 조건도 그대로 다시 나온다.
+ */
+export const DAILY_FIVE_MODES_FROM = '2026-12-30'
+
+/** 날짜 seed의 난수 하나(0~1)를 그날의 모드로 바꾼다 */
+export function dailyMode(r: number, dateKey: string): GameModeId {
+  if (dateKey < DAILY_FIVE_MODES_FROM) return r < 0.4 ? 'classic' : r < 0.7 ? 'shark' : 'chase'
+  return r < 0.28 ? 'classic' : r < 0.46 ? 'shark' : r < 0.64 ? 'chase' : r < 0.82 ? 'regatta' : 'duel'
+}
+
 /** KST(UTC+9, 서머타임 없음) 기준 YYYY-MM-DD */
 export function kstDateKey(nowMs = Date.now()): string {
   return new Date(nowMs + 9 * 3600 * 1000).toISOString().slice(0, 10)
@@ -38,8 +50,7 @@ export function dateLabel(dateKey: string): string {
 export function dailyChallenge(dateKey = kstDateKey()): DailyChallenge {
   const random = seededRandom(`daily:${dateKey}`)
   const course = COURSES[Math.floor(random() * COURSES.length)]!
-  const r = random()
-  const mode: GameModeId = r < 0.4 ? 'classic' : r < 0.7 ? 'shark' : 'chase'
+  const mode = dailyMode(random(), dateKey)
   // 가볍게·전력은 빼고 스테디·강하게·레이스 중에서 — 순위표는 비슷한 페이스에서 재밌다
   const tiers = PACE_TIERS.filter(t => t.id === 'steady' || t.id === 'strong' || t.id === 'race')
   const tier = tiers[Math.floor(random() * tiers.length)] ?? PACE_TIERS[1]!
@@ -55,7 +66,7 @@ export interface LeaderboardEntry {
   distance: number
   courseId: string
   mode: GameModeId
-  /** 상어: 잡힌 횟수, 추월: 추월 수 */
+  /** 상어: 잡힌 횟수, 추월: 추월 수, 레가타: 순위, 결투: 이긴 횟수 */
   modeScore: number
   /** 평균 스플릿 (초/500m) */
   avgSplit: number

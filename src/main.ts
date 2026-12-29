@@ -14,6 +14,7 @@ import { FeedbackModal } from './ui/feedbackModal'
 import { renderHistory } from './ui/historyScreen'
 import { RaceHud } from './ui/raceHud'
 import { deltaChipHtml, renderSplitChart, sparklineSvg } from './ui/charts'
+import { duelSummary, regattaSummary } from './game/modeSummary'
 import { View } from './three/view'
 import type { RigBody } from './three/rig'
 import { formatSplit, formatSplitShort, formatClock, SPLIT_DISPLAY_MAX } from './game/physics'
@@ -25,7 +26,9 @@ import { AMBIENT_AUDIO_ATTRIBUTION_URL, AmbientSoundscape } from './audio/ambien
 import { SharkScore } from './audio/sharkScore'
 import { loadGhost } from './game/ghost'
 import { createCoursePath, type CoursePath } from './game/coursePath'
-import { GAME_MODES, gameModeById, josa, type GameModeId, type ModeEvent } from './game/modes'
+import {
+  DUEL_SEC, GAME_MODES, REGATTA_BOATS, gameModeById, josa, particle, type GameModeId, type ModeEvent,
+} from './game/modes'
 import type { RowerSource } from './types'
 import { Arcade } from './ui/arcade'
 import { CoxVoice } from './audio/coxVoice'
@@ -1149,8 +1152,10 @@ async function startRace() {
   // 출발 1분 30초에 내 페이스로 기준을 잡는다
   const autoSelected = selectedTier.id === AUTO_TIER_ID
   session.autoPaceAt = plan.measure ? AUTO_PACE_AT_SEC : null
-  // 맞춤(클래식)에서는 페이스 보트가 스스로 따라온다. 상어·추월에는 페이스 보트가 없다
-  session.followPace = autoSelected && selectedMode === 'classic'
+  // 맞춤(클래식)에서는 페이스 보트가 스스로 따라온다. 레가타·결투에서는 보이지 않는 그 페이스 보트가 90m 벌어지면
+  // (목표가 내 페이스와 한참 어긋났다 — 화면 페이스가 세션 중에 크게 변하는 기기) 목표를 다시 잡아 배들·도전자가 내 페이스에서 겨루게 한다.
+  // 상어·추월은 예전 그대로 목표를 다시 잡지 않는다
+  session.followPace = autoSelected && (selectedMode === 'classic' || selectedMode === 'regatta' || selectedMode === 'duel')
   syncPaceButtons()
   ambience.reset(`${session.weatherSeed}:ambience`)
   void ambience.prepare()
@@ -1317,12 +1322,16 @@ function applyPaceSync(r: PaceSync) {
   syncPaceButtons()
   raceTotal = session.projectedTotal()
   hud.setTotal(raceTotal)
-  hud.pulseTarget()
   const target = `목표 ${formatSplitShort(r.base)}/500m`
   const side = '지금부터 나란히 갑니다'
-  // 상어·추월에는 페이스 보트가 없다 — 바뀐 것은 목표 페이스(상어·라이벌의 속도 기준)뿐이다
+  // 상어·추월·결투에는 페이스 보트가 없다 — 바뀐 것은 목표 페이스(상어·라이벌·도전자의 속도 기준)뿐이다.
+  // 레가타의 배들은 맞지 않던 목표로 달려 벌어진 만큼을 버리고 내 옆에서 다시 겨룬다 (RegattaRace.regroup).
+  // 목표가 그대로면(쉬다 돌아와 보이지 않는 페이스 보트의 자리만 옮긴 따라오기) 이 모드들에서는 달라진 것이 없으니 알리지 않는다
+  const silent = session.mode !== 'classic' && r.split === null
   const [title, sub] = r.kind === 'scale'
     ? ['목표를 로잉머신 페이스에 맞췄어요', `${target} · 로잉머신 화면과 같은 페이스로 봅니다`]
+    : session.mode === 'regatta'
+    ? ['목표 페이스를 내 페이스에 맞췄어요', `${target} · 세 척도 옆에서 다시 겨룹니다`]
     : session.mode !== 'classic'
     ? ['목표 페이스를 내 페이스에 맞췄어요', target]
     : r.kind === 'calibrate'
@@ -1334,7 +1343,10 @@ function applyPaceSync(r: PaceSync) {
           : r.gap > 0
             ? ['페이스 보트를 따돌렸어요!', `${target}로 맞춰 다시 옆에 붙습니다`]
             : ['페이스 보트가 기다려 줬어요', `${target} · ${side}`]
-  showModeToast(title, sub, 'win')
+  if (!silent) {
+    hud.pulseTarget()
+    showModeToast(title, sub, 'win')
+  }
   appendBleLog({
     at: Date.now(), level: 'info', code: r.kind === 'scale' ? 'pace.scale-guard' : r.kind === 'calibrate' ? 'pace.auto' : r.kind === 'follow' ? 'pace.follow' : 'pace.sync',
     message: `base=${r.base}s measured=${r.split === null ? '-' : `${r.split.toFixed(1)}s`} gap=${r.gap.toFixed(0)}m t=${session.elapsed.toFixed(0)}`,
@@ -1457,9 +1469,14 @@ function checkFeedback() {
   const m = session.metrics()
   const now = m.step.label
   const soon = session.stepLabelAt(elapsed + 60)
-  // 카드의 거리 타일은 모드의 상대와의 차이다 — 상어까지의 거리, 라이벌 대비 ±
-  const gap = m.shark ? m.shark.gap : m.rival ? m.rival.gap : m.gap
-  const fb = buildFeedback(w, gap, idx, soon !== now ? soon : undefined, due, gameModeById(session.mode).actor)
+  // 카드의 거리 타일은 모드의 상대와의 차이다 — 상어까지의 거리, 라이벌 대비 ±, 레가타는 지금 겨루는 배와의 ±
+  const gap = m.shark ? m.shark.gap : m.rival ? m.rival.gap : m.regatta ? m.regatta.target.gap : m.duel ? m.duel.gap : m.gap
+  const actor = m.regatta ? m.regatta.target.name : gameModeById(session.mode).actor
+  const fb = buildFeedback(w, gap, idx, soon !== now ? soon : undefined, due, actor)
+  // 타일은 세 칸이다 — 레가타는 마지막 칸의 이름에 순위를 붙이고, 결투는 도전자가 없을 때가 많으니 거리 대신 전적을 적는다
+  const last = fb.stats.length - 1
+  if (m.regatta) fb.stats[last] = [`${m.regatta.rank}위 · ${actor}`, fb.stats[last]![1]]
+  if (m.duel) fb.stats[last] = ['결투', `${m.duel.wins}승 ${m.duel.losses}패`]
   feedbackModal.show(fb)
   // 제목을 음성으로 읽지 않는다 — 톤에 맞는 효과음만 (잘함 / 중간 / 못함)
   coxVoice.sfx(fb.tone === 'great' || fb.tone === 'good' ? 'good' : fb.tone === 'onpace' ? 'mid' : 'bad')
@@ -1508,8 +1525,43 @@ function handleModeEvent(e: ModeEvent) {
       showModeToast(`추월! ${e.passed}명째`, `다음 라이벌 ‘${e.next}’${josa(e.next, '이', '가')} 앞에 나타났습니다`, 'win')
       cues.overtake(e.passed)
       break
+    case 'regatta-rank':
+      if (e.rank < e.previous) {
+        showModeToast(`${e.rank}위로 올라섰어요!`, `‘${e.name}’${particle(e.name, '을', '를')} 제쳤습니다`, 'win')
+        cues.rankUp(e.rank)
+      } else {
+        showModeToast(`${e.rank}위로 밀렸어요`, `‘${e.name}’${particle(e.name, '이', '가')} 앞질렀습니다 · 몇 스트로크만 세게`, 'danger')
+        cues.rankDown(e.rank)
+      }
+      break
+    case 'regatta-surge':
+      showModeToast(`‘${e.name}’${particle(e.name, '이', '가')} 스퍼트합니다!`, '여기서부터가 승부예요 · 자리를 지키세요', 'warn')
+      cues.fleetSurge(josa(e.name, '이', '가'))
+      break
+    case 'duel-ready':
+      showModeToast(`도전! ‘${e.name}’`, `옆에 서면 ${DUEL_SEC}초 스프린트가 시작됩니다`, 'warn')
+      cues.duelReady()
+      break
+    case 'duel-go':
+      showModeToast('출발!', `${DUEL_SEC}초 뒤에 앞서 있으면 승리`, 'warn')
+      cues.duelGo()
+      break
+    case 'duel-result': {
+      const margin = Math.abs(e.margin).toFixed(1)
+      if (e.won) {
+        showModeToast(`승리! ${e.wins}승 ${e.losses}패`, `‘${e.name}’${particle(e.name, '을', '를')} ${margin}m 차로 이겼어요 · 다음 도전자는 더 빠릅니다`, 'win')
+        cues.duelWon(e.wins)
+      } else {
+        showModeToast(`아쉽다! ${e.wins}승 ${e.losses}패`, `${margin}m 차 · 숨을 고르세요, 다음 도전자는 조금 느립니다`, 'danger')
+        cues.duelLost()
+      }
+      break
+    }
   }
 }
+
+/** 레가타 배들의 이름표 (REGATTA_BOATS 순서) */
+const FLEET_NAMES = REGATTA_BOATS.map(b => b.name)
 
 let lmShownAt = -1
 
@@ -1554,7 +1606,7 @@ function updateHud(dt: number) {
   // 숫자·게이지·코스 띠·미니맵
   hud.update(m, session.stroke, session.phase === 'running', dt)
   // 보트 머리 위 이름표: 목표 페이스 / 내 최고 / 라이벌 이름
-  hud.setBoatTags(view.actorTags(), m.rival?.name ?? null)
+  hud.setBoatTags(view.actorTags(), m.rival?.name ?? m.duel?.name ?? null, m.regatta ? FLEET_NAMES : [])
 
   // 기기 페이스가 거리와 어긋나 버린 순간을 진단 로그에 남긴다 — 다음에 "페이스가 안 나온다"는 보고가 오면 여기서 단위를 읽는다.
   // 레이스 중 패널이 튀어나오지 않게 info로 남긴다 (warning은 패널을 연다).
@@ -1675,6 +1727,9 @@ function showSummary() {
   const gapM = Math.abs(Math.round(paceGap))
   // 중간에 그만둔 날에 '끝까지 해냈다'고 하면 빈말이 된다 — 그날은 앉아서 저은 것을 알아봐 준다
   const effort = `<b>${minutes}분</b> 동안 <b>${km}km</b>를 저었어요. ${completed ? '끝까지 해낸 것 자체가 오늘의 승리예요.' : '오늘도 자리에 앉아 노를 잡은 것부터가 승리예요.'}`
+  // 레가타·스프린트 결투는 첫 줄·제목·칩·점수를 한곳에서 정한다 (game/modeSummary.ts)
+  const modeSum = m.regatta ? regattaSummary(m.regatta, s.course.name, completed, effort)
+    : m.duel ? duelSummary(m.duel, completed, effort) : null
   const lines = [
     m.shark
       ? (m.shark.caught === 0
@@ -1686,6 +1741,8 @@ function showSummary() {
         ? (m.rival.passed > 0
           ? `<b>${s.course.name}</b>에서 라이벌 <b>${m.rival.passed}명</b>을 추월했어요! 마지막 상대 ‘${m.rival.name}’${m.rival.gap >= 0 ? '도 지나쳤어요.' : `까지 <b>${Math.round(-m.rival.gap)}m</b> 남았었어요.`}`
           : `‘${m.rival.name}’까지 <b>${Math.round(Math.max(0, -m.rival.gap))}m</b>. ${effort}`)
+        : modeSum
+          ? modeSum.line
         // 페이스 보트를 옆으로 부른 직후에 끝내면 차이가 0m다 — '0m 따돌렸어요'라고 하지 않는다
         : gapM === 0
           ? `페이스 보트와 <b>나란히</b> 달렸어요. ${effort}`
@@ -1697,6 +1754,7 @@ function showSummary() {
   ]
   if (completed && m.shark && m.shark.caught === 0) $('sum-title').textContent = '무사히 탈출!'
   if (completed && m.rival && m.rival.passed > 0) $('sum-title').textContent = `${m.rival.passed}명 추월!`
+  if (modeSum?.title) $('sum-title').textContent = modeSum.title
 
   // 고스트(지난 최고 기록) 대비.
   // ⚠️ 이번 세션을 저장하기 전에 비교해야 한다 — 저장 후엔 이번 기록이 최고가 되어버린다
@@ -1759,7 +1817,7 @@ function showSummary() {
     if (lastRow && lastRow.t >= 60 && lastRow.sd > 50) rec.paceSplit = Math.round(((500 * lastRow.t) / lastRow.sd) * 10) / 10
     if (s.mode !== 'classic') {
       rec.mode = s.mode
-      rec.modeScore = m.shark ? m.shark.caught : m.rival ? m.rival.passed : 0
+      rec.modeScore = m.shark ? m.shark.caught : m.rival ? m.rival.passed : modeSum ? modeSum.score : 0
     }
     if (arc.coinsTotal > 0) rec.coins = arc.coinsTotal
     if (arc.comboBest > 0) rec.comboBest = arc.comboBest
@@ -1809,7 +1867,12 @@ function showSummary() {
         `<span class="delta ${m.rival.passed > 0 ? 'good' : 'flat'}"><i>${m.rival.passed > 0 ? '▲' : '●'}</i><b class="num">${m.rival.passed}명</b><span>라이벌 추월</span></span>`,
         deltaChipHtml(m.rival.gap, 'm', `${m.rival.name} 대비`),
       ]
-      : [deltaChipHtml(paceGap, 'm', '페이스 보트 대비')]
+      : modeSum
+        ? [
+          `<span class="delta ${modeSum.chip.tone}"><i>${modeSum.chip.glyph}</i><b class="num">${modeSum.chip.value}</b><span>${modeSum.chip.label}</span></span>`,
+          ...(m.regatta ? [deltaChipHtml(m.regatta.target.gap, 'm', `${m.regatta.target.name} 대비`)] : []),
+        ]
+        : [deltaChipHtml(paceGap, 'm', '페이스 보트 대비')]
   // 목표 스플릿 대비는 페이스 보트와 같은 말이라 '평균 스플릿' 타일로 내렸고, 내 최고 대비는 배지(넘었을 때)와 다음 목표(못 미쳤을 때)가 말한다
   if (friendName && s.ghost && completed) chips.push(deltaChipHtml(m.distance - s.ghost.record.distance, 'm', `친구 ${friendName} 대비`))
   if (prepDone) chips.push(`<span class="delta flat"><i>●</i><b>${prepDone.label}</b><span>로잉 전 운동 · ${formatClock(prepDone.seconds)}</span></span>`)

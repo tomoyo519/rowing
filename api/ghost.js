@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto'
 const PREFIX = 'ghosts/'
 const ALPHABET = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const MAX_CURVE = 240
-const MODES = new Set(['classic', 'shark', 'chase'])
+const MODES = new Set(['classic', 'shark', 'chase', 'regatta', 'duel'])
 
 function newId() {
   const bytes = randomBytes(10)

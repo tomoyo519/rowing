@@ -212,7 +212,8 @@ export async function showLeaderboard(date: string) {
 
 function row(e: LeaderboardEntry, rank: number) {
   const mode = gameModeById(e.mode)
-  const score = e.mode === 'shark' ? ` · 잡힘 ${e.modeScore}회` : e.mode === 'chase' ? ` · 추월 ${e.modeScore}명` : ''
+  const score = e.mode === 'shark' ? ` · 잡힘 ${e.modeScore}회` : e.mode === 'chase' ? ` · 추월 ${e.modeScore}명`
+    : e.mode === 'regatta' ? (e.modeScore ? ` · ${e.modeScore}위` : '') : e.mode === 'duel' ? ` · ${e.modeScore}승` : ''
   return `<li class="lb-row${e.mine ? ' mine' : ''}">
     <span class="lb-rank num">${rank}</span>
     <span class="lb-name">${escapeHtml(e.name || '익명')}${e.mine ? ' <i>나</i>' : ''}</span>

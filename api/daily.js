@@ -10,7 +10,7 @@ const PREFIX = 'daily/'
 const TOP = 50
 const MAX_ENTRIES = 300
 const NAME_MAX = 12
-const MODES = new Set(['classic', 'shark', 'chase'])
+const MODES = new Set(['classic', 'shark', 'chase', 'regatta', 'duel'])
 
 async function readJson(req) {
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) return req.body

@@ -2,9 +2,10 @@ import type { Course } from '../game/courses'
 import { biomeSpec } from '../game/biome'
 import type { Metrics } from '../game/state'
 import {
-  localPathPoint, PACE_LANE_OFFSET, PLAYER_LANE_OFFSET, SHARK_LANE_OFFSET, type CoursePath,
+  FLEET_LANE_OFFSETS, localPathPoint, PACE_LANE_OFFSET, PLAYER_LANE_OFFSET, SHARK_LANE_OFFSET, type CoursePath,
 } from '../game/coursePath'
-import { gameModeById, RIVAL_PASS_MARGIN, SHARK_BITE_REACH, type GameModeId } from '../game/modes'
+import { DUEL_SEC, gameModeById, RIVAL_PASS_MARGIN, SHARK_BITE_REACH, type GameModeId } from '../game/modes'
+import { duelLine, regattaLine } from '../game/modeSummary'
 import {
   paceGaugeBar, paceGaugeLabels, paceGaugeState, paceGaugeTicks, paceGaugeTolerance, type PaceGaugeState,
 } from '../game/paceGauge'
@@ -41,6 +42,13 @@ const PACE_SYNC_OFFER_AFTER_SEC = 45
 const PACE_SYNC_OFFER_GAP_M = 60
 /** 게이지 눈금 글자 사이가 이보다 좁아지면(px) 안쪽 글자를 숨긴다 */
 const GAUGE_LABEL_MIN_GAP = 4
+
+/** 점수 칩의 이름 — 상어: 잡힌 횟수, 추월: 추월 수, 레가타: 순위, 결투: 전적 (결투 중엔 위 칩이 '결투 N초'라 이름을 달리한다) */
+const MODE_CHIP_LABEL: Record<GameModeId, string> = { classic: '', shark: '잡힘', chase: '추월', regatta: '순위', duel: '전적' }
+/** 미니맵 범례의 상대 표식 — 클래식(페이스 보트)은 설명이 필요 없어 비운다 */
+const MODE_LEGEND: Record<GameModeId, string> = { classic: '', shark: '◆ 상어', chase: '● 라이벌', regatta: '● 상대 세 척', duel: '● 도전자' }
+/** 레가타 이름표 요소 — REGATTA_BOATS 순서 */
+const FLEET_TAG_IDS = ['tag-fleet-0', 'tag-fleet-1', 'tag-fleet-2']
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -182,7 +190,7 @@ export class RaceHud {
     this.setText('gap-k', mode === 'shark' ? '상어까지' : gameModeById(mode).actor)
     $('mode-chip').classList.toggle('on', mode !== 'classic')
     $('mode-chip').classList.remove('bump')
-    this.setText('mode-chip-k', mode === 'shark' ? '잡힘' : mode === 'chase' ? '추월' : '')
+    this.setText('mode-chip-k', MODE_CHIP_LABEL[mode])
     const veil = $('danger-veil')
     veil.style.setProperty('--danger', '0')
     veil.classList.remove('close')
@@ -194,10 +202,9 @@ export class RaceHud {
 
   /** 차이 칩은 모드의 상대(페이스 보트·상어·라이벌)를 가리킨다. 미니맵 표식도 모양이 다르다 */
   private renderLegend() {
-    const mode = this.mode
-    const actor = mode === 'shark' ? '◆ 상어' : mode === 'chase' ? '● 라이벌' : '● 페이스 보트'
-    // 미니맵에는 나와 상대 하나만 있다 — 클래식(페이스 보트)은 설명이 필요 없다
-    $('mini-legend').textContent = mode !== 'classic' ? `▲ 나 · ${actor}` : ''
+    const actor = MODE_LEGEND[this.mode]
+    // 미니맵에는 나와 모드의 상대만 있다 — 클래식(페이스 보트)은 설명이 필요 없다
+    $('mini-legend').textContent = actor ? `▲ 나 · ${actor}` : ''
     const small = $('ghost-gap').querySelector('small')
     if (small) small.textContent = this.ghostLabel
   }
@@ -228,12 +235,17 @@ export class RaceHud {
   }
 
   /**
-   * 보트 머리 위 이름표 — '목표 페이스'(페이스 보트)·라이벌 이름. 자리는 view.actorTags()가 준다.
+   * 보트 머리 위 이름표 — '목표 페이스'(페이스 보트)·라이벌(도전자) 이름·레가타의 세 척. 자리는 view.actorTags()가 준다.
    * transform만 바꾸므로 레이아웃을 다시 잡지 않는다.
+   * @param fleetNames 레가타 배들의 이름 (tags.fleet과 같은 차례)
    */
-  setBoatTags(tags: { pace: BoatTag | null; rival: BoatTag | null }, rivalName: string | null) {
+  setBoatTags(
+    tags: { pace: BoatTag | null; rival: BoatTag | null; fleet?: readonly (BoatTag | null)[] },
+    rivalName: string | null, fleetNames: readonly string[] = [],
+  ) {
     this.placeTag('tag-pace', tags.pace, '목표 페이스')
     this.placeTag('tag-rival', tags.rival, rivalName ?? '라이벌')
+    FLEET_TAG_IDS.forEach((id, i) => this.placeTag(id, tags.fleet?.[i] ?? null, fleetNames[i] ?? ''))
   }
 
   private placeTag(id: string, at: BoatTag | null, label: string) {
@@ -257,7 +269,7 @@ export class RaceHud {
 
   /** 레이스 화면을 떠날 때 이름표를 치운다 */
   hideBoatTags() {
-    this.setBoatTags({ pace: null, rival: null }, null)
+    this.setBoatTags({ pace: null, rival: null, fleet: [] }, null)
   }
 
   /** 레이스 중 목표 페이스가 바뀌면 페이스 보트의 예상 완주 거리, 곧 결승선이 옮겨진다 */
@@ -375,8 +387,13 @@ export class RaceHud {
         ? (m.rival.gap >= 0
           ? `${m.rival.name}보다 ${Math.round(m.rival.gap)}m 앞 · 추월까지 ${Math.max(0, Math.ceil(RIVAL_PASS_MARGIN - m.rival.gap))}m`
           : `${m.rival.name}보다 ${Math.round(-m.rival.gap)}m 뒤${m.rival.contesting ? ' · 버티는 중!' : ''}`)
-        : gap >= 0 ? `페이스 보트보다 ${gap}m 앞` : `페이스 보트보다 ${Math.abs(gap)}m 뒤`
-    const idleMain = m.shark ? '상어보다 빨리 저으세요' : m.rival ? '라이벌을 따라잡으세요' : '페이스 보트를 따라가세요'
+        : m.regatta
+          ? regattaLine(m.regatta)
+          : m.duel
+            ? duelLine(m.duel)
+            : gap >= 0 ? `페이스 보트보다 ${gap}m 앞` : `페이스 보트보다 ${Math.abs(gap)}m 뒤`
+    const idleMain = m.shark ? '상어보다 빨리 저으세요' : m.rival ? '라이벌을 따라잡으세요'
+      : m.regatta ? '세 척보다 먼저 들어오세요' : m.duel ? `도전자가 오면 ${DUEL_SEC}초만 앞서세요` : '페이스 보트를 따라가세요'
     this.setText('pg-msg-main', g.state === 'idle'
       ? (running ? '노를 저어 목표 선까지 끌어올리세요' : idleMain)
       : g.state === 'behind' ? (g.delta > 60 * unit ? '목표까지 한참 남음 · 더 세게 당기세요' : '더 세게 당기세요')
@@ -435,6 +452,27 @@ export class RaceHud {
       const rg = Math.round(m.rival.gap)
       this.setText('s-gap', `${rg >= 0 ? '▲' : '▼'} ${Math.abs(rg)} m`)
       this.setClass('gap-chip', `gap-chip glass ${rg >= 0 ? 'ahead' : 'behind'}`)
+    } else if (m.regatta) {
+      // 지금 겨루는 배(바로 앞 배, 선두면 바로 뒤 배)와의 거리 — 칩의 이름이 그 배다
+      const t = m.regatta.target
+      const tg = Math.round(t.gap)
+      this.setText('gap-k', t.name)
+      this.setText('s-gap', `${tg >= 0 ? '▲' : '▼'} ${Math.abs(tg)} m`)
+      this.setClass('gap-chip', `gap-chip glass ${tg >= 0 ? 'ahead' : 'behind'}`)
+    } else if (m.duel) {
+      // 결투 중에는 남은 시간과 도전자와의 거리, 그 밖에는 다음 도전자까지 남은 시간
+      const d = m.duel
+      if (d.state === 'go') {
+        const dg = Math.round(d.gap)
+        this.setText('gap-k', `결투 ${Math.ceil(d.countdown ?? 0)}초`)
+        this.setText('s-gap', `${dg >= 0 ? '▲' : '▼'} ${Math.abs(dg)} m`)
+        this.setClass('gap-chip', `gap-chip glass ${dg >= 0 ? 'ahead' : 'behind'}`)
+      } else {
+        const ready = d.state === 'ready'
+        this.setText('gap-k', ready ? '출발까지' : '다음 도전')
+        this.setText('s-gap', d.countdown === null ? '—' : ready ? `${Math.ceil(d.countdown)}초` : formatClock(d.countdown))
+        this.setClass('gap-chip', 'gap-chip glass')
+      }
     } else {
       this.setText('s-gap', `${gap >= 0 ? '▲' : '▼'} ${Math.abs(gap)} m`)
       this.setClass('gap-chip', `gap-chip glass ${gap >= 0 ? 'ahead' : 'behind'}`)
@@ -442,16 +480,18 @@ export class RaceHud {
     // 페이스 보트가 멀어지면(클래식에서만 — 페이스 보트가 있는 모드) '내 페이스로 맞추기'를 띄운다.
     // 멀리 있는 기준은 기준 구실을 못 한다: 뒤로 160m를 넘으면 화면에서도 사라진다.
     // 맞춤 티어(따라오기)에서는 페이스 보트가 스스로 돌아오므로 단추가 필요 없다
-    const offerSync = running && !m.shark && !m.rival && !m.stalled && !m.paceFollows
+    const offerSync = running && m.mode === 'classic' && !m.stalled && !m.paceFollows
       && m.elapsed >= PACE_SYNC_OFFER_AFTER_SEC && m.remaining > 0 && Math.abs(m.gap) >= PACE_SYNC_OFFER_GAP_M
     if (offerSync !== this.syncOffered) {
       this.syncOffered = offerSync
       $('pace-sync').hidden = !offerSync
     }
-    // 점수 칩: 잡힌 횟수 / 추월 수. 바뀔 때 한 번 튄다
-    const score = m.shark ? m.shark.caught : m.rival ? m.rival.passed : -1
+    // 점수 칩: 잡힌 횟수 / 추월 수 / 순위 / 전적. 바뀔 때 한 번 튄다
+    const score = m.shark ? m.shark.caught : m.rival ? m.rival.passed
+      : m.regatta ? m.regatta.rank : m.duel ? m.duel.wins * 1000 + m.duel.losses : -1
     if (score >= 0) {
-      this.setText('mode-chip-v', m.shark ? `${score}회` : `${score}명`)
+      this.setText('mode-chip-v', m.shark ? `${score}회` : m.rival ? `${score}명`
+        : m.regatta ? `${m.regatta.rank}위 / ${m.regatta.size}` : `${m.duel!.wins}승 ${m.duel!.losses}패`)
       if (this.lastScore >= 0 && score !== this.lastScore) {
         const chip = $('mode-chip')
         chip.classList.remove('bump')
@@ -676,6 +716,23 @@ export class RaceHud {
         const py = baseY - prev.x * scaleForward
         if (py > -8 && py < size + 8) ringed(px, py, 2.5, 'rgba(255,255,255,.6)')
       }
+    } else if (m.regatta) {
+      // 레가타 — 상대 세 척이 제 레인에. 지금 겨루는 배만 크게 그린다
+      const target = m.regatta.target.name
+      m.regatta.boats.forEach((boat, i) => {
+        const at = localPathPoint(path, distance, -boat.gap, FLEET_LANE_OFFSETS[i] ?? PACE_LANE_OFFSET, PLAYER_LANE_OFFSET)
+        const fx = center + at.z * scaleSide
+        const fy = baseY - at.x * scaleForward
+        if (fy > -8 && fy < size + 8) ringed(fx, fy, boat.name === target ? 4 : 2.8, boat.name === target ? '#ffffff' : 'rgba(255,255,255,.72)')
+      })
+    } else if (m.duel) {
+      // 도전자 — 페이스 레인의 찬 점. 도전자가 없는 동안에는 나뿐이다
+      if (m.duel.state !== 'rest') {
+        const at = localPathPoint(path, distance, -m.duel.gap, PACE_LANE_OFFSET, PLAYER_LANE_OFFSET)
+        const dx = center + at.z * scaleSide
+        const dy = baseY - at.x * scaleForward
+        if (dy > -8 && dy < size + 8) ringed(dx, dy, 4, '#ffffff')
+      }
     } else {
       // 페이스 보트 — 찬 점
       const pace = localPathPoint(path, distance, -m.gap, PACE_LANE_OFFSET, PLAYER_LANE_OFFSET)
@@ -701,7 +758,11 @@ export class RaceHud {
       ? `상어 ${Math.round(m.shark.gap)}m 뒤`
       : m.rival
         ? `${m.rival.name} ${m.rival.gap >= 0 ? '+' : ''}${Math.round(m.rival.gap)}m`
-        : `페이스 보트 ${m.gap >= 0 ? '+' : ''}${Math.round(m.gap)}m`
+        : m.regatta
+          ? `${m.regatta.rank}위, ${m.regatta.target.name} ${m.regatta.target.gap >= 0 ? '+' : ''}${Math.round(m.regatta.target.gap)}m`
+          : m.duel
+            ? (m.duel.state === 'rest' ? `결투 ${m.duel.wins}승 ${m.duel.losses}패` : `${m.duel.name} ${m.duel.gap >= 0 ? '+' : ''}${Math.round(m.duel.gap)}m`)
+            : `페이스 보트 ${m.gap >= 0 ? '+' : ''}${Math.round(m.gap)}m`
     canvas.setAttribute('aria-label', `앞으로 ${Math.max(0, Math.round(this.total - distance))}m, ${actorLabel}`)
     const caption = $('mini-caption')
     const text = `${(distance / 1000).toFixed(1)} / ${(this.total / 1000).toFixed(1)} km`
