@@ -14,6 +14,14 @@ export interface Landmark {
     | 'iceberg' | 'icearch' | 'station' | 'colony'
     // 아마존
     | 'village' | 'waterfall' | 'ziggurat' | 'bigtree'
+    // 화산
+    | 'volcano' | 'lavafall' | 'rockarch'
+    // 벚꽃
+    | 'toriigate' | 'pagoda' | 'redbridge' | 'shrine'
+    // 한강 야경
+    | 'fountainbridge' | 'skyscraper' | 'supertall' | 'floatingisle' | 'ferris'
+    // 열대 섬
+    | 'shipwreck'
 }
 
 export interface Venue {
@@ -162,8 +170,96 @@ const AMAZON: Venue = {
   ],
 }
 
+const VOLCANO: Venue = {
+  id: 'volcano', label: '화산', biome: 'volcanic',
+  location: 'Kilauea, Hawaii',
+  palette: {
+    skyTop: '#3b2f3c', skyBottom: '#e2763a', water: '#3c4350',
+    waterDeep: '#14151b', land: '#2b2627', landmark: '#4a4040',
+  },
+  landmarks: [
+    { at: 0.06, name: 'Burnt Forest', kind: 'trees' },
+    { at: 0.15, name: 'Lava Falls', kind: 'lavafall' },
+    { at: 0.24, name: 'Basalt Arch', kind: 'rockarch' },
+    { at: 0.33, name: 'Fire Mountain', kind: 'volcano' },
+    { at: 0.42, name: 'Marker Buoys', kind: 'buoy' },
+    { at: 0.51, name: 'Volcano Observatory', kind: 'station' },
+    { at: 0.60, name: 'Molten Cascade', kind: 'lavafall' },
+    { at: 0.69, name: 'Ember Cone', kind: 'volcano' },
+    { at: 0.78, name: 'Obsidian Gate', kind: 'rockarch' },
+    { at: 0.87, name: 'Ash Grove', kind: 'trees' },
+    { at: 0.95, name: 'Last Crater', kind: 'volcano' },
+  ],
+}
+
+const KYOTO: Venue = {
+  id: 'sakura', label: '벚꽃', biome: 'sakura',
+  location: 'Sakura River, Kyoto',
+  palette: {
+    skyTop: '#5fa3e0', skyBottom: '#fbe3ea', water: '#4f8f9f',
+    waterDeep: '#244c5c', land: '#4f8a45', landmark: '#d9d2c4',
+  },
+  landmarks: [
+    { at: 0.06, name: 'Cherry Tunnel', kind: 'trees' },
+    { at: 0.14, name: 'Vermilion Torii', kind: 'toriigate' },
+    { at: 0.23, name: 'Riverside Shrine', kind: 'shrine' },
+    { at: 0.32, name: 'Moon Bridge', kind: 'redbridge' },
+    { at: 0.41, name: 'Five-Storied Pagoda', kind: 'pagoda' },
+    { at: 0.50, name: 'Marker Buoys', kind: 'buoy' },
+    { at: 0.59, name: 'Blossom Grove', kind: 'trees' },
+    { at: 0.67, name: 'Hillside Shrine', kind: 'shrine' },
+    { at: 0.76, name: 'Drum Bridge', kind: 'redbridge' },
+    { at: 0.85, name: 'Golden Pagoda', kind: 'pagoda' },
+    { at: 0.93, name: 'Sunset Torii', kind: 'toriigate' },
+  ],
+}
+
+const SEOUL: Venue = {
+  id: 'seoul', label: '한강 야경', biome: 'city',
+  location: 'Han River, Seoul',
+  palette: {
+    skyTop: '#0a1230', skyBottom: '#3b3158', water: '#0f1f3a',
+    waterDeep: '#060b18', land: '#1f2b24', landmark: '#7f8a99',
+  },
+  landmarks: [
+    { at: 0.06, name: 'Yeouido Park', kind: 'trees' },
+    { at: 0.14, name: '63 Building', kind: 'skyscraper' },
+    { at: 0.23, name: 'Banpo Bridge', kind: 'fountainbridge' },
+    { at: 0.32, name: 'Sebitseom', kind: 'floatingisle' },
+    { at: 0.41, name: 'Marker Buoys', kind: 'buoy' },
+    { at: 0.50, name: 'Riverside Ferris Wheel', kind: 'ferris' },
+    { at: 0.59, name: 'Olympic Bridge', kind: 'suspension' },
+    { at: 0.68, name: 'Jamsil Stadium', kind: 'grandstand' },
+    { at: 0.77, name: 'Lotte World Tower', kind: 'supertall' },
+    { at: 0.86, name: 'Jamsil Bridge', kind: 'fountainbridge' },
+    { at: 0.94, name: 'Ttukseom Park', kind: 'trees' },
+  ],
+}
+
+const LAGOON: Venue = {
+  id: 'lagoon', label: '열대 섬', biome: 'tropical',
+  location: 'Blue Lagoon, Maldives',
+  palette: {
+    skyTop: '#2f8fe0', skyBottom: '#cfefff', water: '#19b5b0',
+    waterDeep: '#0b6f86', land: '#f0e4c2', landmark: '#e8dcc0',
+  },
+  landmarks: [
+    { at: 0.06, name: 'Palm Beach', kind: 'trees' },
+    { at: 0.15, name: 'Water Villas', kind: 'village' },
+    { at: 0.24, name: 'Coral Arch', kind: 'rockarch' },
+    { at: 0.33, name: 'Old Shipwreck', kind: 'shipwreck' },
+    { at: 0.42, name: 'Marker Buoys', kind: 'buoy' },
+    { at: 0.51, name: 'Island Lighthouse', kind: 'lighthouse' },
+    { at: 0.60, name: 'Coconut Grove', kind: 'trees' },
+    { at: 0.69, name: 'Lagoon Bridge', kind: 'footbridge' },
+    { at: 0.78, name: 'Fishing Village', kind: 'village' },
+    { at: 0.87, name: 'Pirate Wreck', kind: 'shipwreck' },
+    { at: 0.95, name: 'Sunset Arch', kind: 'rockarch' },
+  ],
+}
+
 /** 고를 수 있는 장소. 코스(운동 구성)와 따로 고른다 — 같은 코스를 사막에서도 남극에서도 탄다 */
-export const VENUES: readonly Venue[] = [HENLEY, BOSBAAN, SAHARA, ANTARCTICA, AMAZON]
+export const VENUES: readonly Venue[] = [HENLEY, BOSBAAN, SAHARA, ANTARCTICA, AMAZON, VOLCANO, KYOTO, SEOUL, LAGOON]
 
 export function venueById(id: string | null | undefined): Venue | null {
   return VENUES.find(v => v.id === id) ?? null

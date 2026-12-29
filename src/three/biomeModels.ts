@@ -7,9 +7,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
  * 로컬 좌표: +X가 진행 방향, +Z가 강에서 멀어지는 쪽, 원점이 땅.
  */
 
-type Part = THREE.BufferGeometry
+export type Part = THREE.BufferGeometry
 
-function paint(geometry: Part, color: THREE.ColorRepresentation, transform?: (g: Part) => void) {
+export function paint(geometry: Part, color: THREE.ColorRepresentation, transform?: (g: Part) => void) {
   const g = geometry.index ? geometry.toNonIndexed() : geometry
   if (g !== geometry) geometry.dispose()
   transform?.(g)
@@ -27,7 +27,7 @@ function paint(geometry: Part, color: THREE.ColorRepresentation, transform?: (g:
   return g
 }
 
-function merge(parts: Part[]) {
+export function merge(parts: Part[]) {
   const merged = mergeGeometries(parts, false)
   for (const part of parts) part.dispose()
   if (!merged) return new THREE.BufferGeometry()
@@ -35,7 +35,7 @@ function merge(parts: Part[]) {
   return merged
 }
 
-function at(x: number, y: number, z: number, ry = 0, rz = 0, rx = 0) {
+export function at(x: number, y: number, z: number, ry = 0, rz = 0, rx = 0) {
   return (g: Part) => {
     if (rx) g.rotateX(rx)
     if (rz) g.rotateZ(rz)
@@ -45,7 +45,7 @@ function at(x: number, y: number, z: number, ry = 0, rz = 0, rx = 0) {
 }
 
 /** 이미 칠한 지오메트리를 옮겨 붙인다 (같은 모델을 여러 번 놓을 때) */
-function placed(source: Part, x: number, y: number, z: number, ry = 0, scale = 1) {
+export function placed(source: Part, x: number, y: number, z: number, ry = 0, scale = 1) {
   const g = source.clone()
   if (scale !== 1) g.scale(scale, scale, scale)
   if (ry) g.rotateY(ry)
@@ -53,7 +53,7 @@ function placed(source: Part, x: number, y: number, z: number, ry = 0, scale = 1
   return g
 }
 
-function seeded(seed: number) {
+export function seeded(seed: number) {
   let state = seed >>> 0
   return () => {
     state += 0x6d2b79f5
@@ -65,7 +65,7 @@ function seeded(seed: number) {
 }
 
 /** 각진 덩어리(바위·얼음): 정이십면체의 정점을 불규칙하게 밀고 당긴다 */
-function chunk(radius: number, seed: number, detail = 1) {
+export function chunk(radius: number, seed: number, detail = 1) {
   const g = new THREE.IcosahedronGeometry(radius, detail)
   const position = g.getAttribute('position') as THREE.BufferAttribute
   for (let i = 0; i < position.count; i++) {

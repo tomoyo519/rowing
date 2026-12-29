@@ -29,8 +29,10 @@ export class ArcadeHud {
     $(id).textContent = value
   }
 
-  start(opts: { hasHr: boolean; targetZone: number }) {
+  /** crossing은 이 장소에서 강을 건너는 떼의 이름 (백조 떼·펭귄 떼…) */
+  start(opts: { hasHr: boolean; targetZone: number; crossing?: string }) {
     this.text.clear()
+    this.setText('swan-title', `${opts.crossing ?? '백조 떼'} 건너기`)
     this.lastComboLevel = -1
     this.lastZoneState = null
     this.lastSwanOn = false
@@ -135,7 +137,7 @@ export class ArcadeHud {
     }
   }
 
-  /** 백조 떼 카드 — 남은 시간과 거리 */
+  /** 강을 건너는 떼(백조·펭귄…) 카드 — 남은 시간과 거리 */
   setSwans(v: SwanView | null) {
     const on = v !== null
     if (on !== this.lastSwanOn) {

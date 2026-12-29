@@ -6,6 +6,7 @@ import {
 } from './cox'
 import type { CheckpointPass } from './checkpoints'
 import type { PowerZone } from './powerZones'
+import { BIOMES } from './biome'
 
 /** 기본은 '달리는 중, 스플릿 값 없음' — 일반 문구(뒤처짐·칭찬)가 끼어들지 않는다 */
 const tick = (over: Partial<CoxTick> = {}): CoxTick => ({
@@ -252,6 +253,21 @@ describe('lineFor', () => {
     expect(lineFor({ kind: 'swans-appear', at: 700, deadline: 190 })).toBe('백조 떼! 10초 안에 지나가요')
     expect(lineFor({ kind: 'swans-result', success: true, margin: 0.4 })).toBe('통과! 멋져요')
     expect(lineFor({ kind: 'swans-result', success: false, margin: -0.1 })).toBe('백조가 먼저 갔어요. 괜찮아요')
+  })
+
+  it('백조 자리에 장소의 떼 이름이 들어간다 — 남극은 펭귄, 사막은 악어', () => {
+    const penguins = BIOMES.antarctic.crossing
+    expect(lineFor({ kind: 'swans-appear', at: 700, deadline: 190 }, penguins)).toBe('펭귄 떼! 10초 안에 지나가요')
+    expect(lineFor({ kind: 'swans-result', success: false, margin: -0.1 }, penguins)).toBe('펭귄이 먼저 갔어요. 괜찮아요')
+    expect(lineFor({ kind: 'swans-result', success: true, margin: 1 }, penguins)).toBe('통과! 멋져요')
+    const cox = new Cox('x', BIOMES.desert.crossing)
+    expect(cox.event({ kind: 'swans-appear', at: 700, deadline: 190 }, 100)).toBe('악어 떼! 10초 안에 지나가요')
+    // 조사는 받침에 맞는다 (이/가)
+    for (const spec of Object.values(BIOMES)) {
+      const last = spec.crossing.one.charCodeAt(spec.crossing.one.length - 1)
+      const hasFinal = (last - 0xac00) % 28 !== 0
+      expect(spec.crossing.subject).toBe(spec.crossing.one + (hasFinal ? '이' : '가'))
+    }
   })
 
   it('심박: 부스트·과열', () => {

@@ -259,6 +259,9 @@
   .venues { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 28px; }
   @media (max-width: 640px) { .venues { grid-template-columns: repeat(3, 1fr); } }
   .venue span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  /* 장소가 아홉(+자동)으로 늘어 5칸 두 줄로 놓는다 — 좁은 화면은 2칸 */
+  .venues { grid-template-columns: repeat(5, 1fr); }
+  @media (max-width: 640px) { .venues { grid-template-columns: repeat(2, 1fr); } }
   .mode-hint { text-align: left; max-width: 640px; line-height: 1.55; }
   .avatars { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 28px; max-width: 420px; }
   .avatar b { font-size: 17px; }
@@ -1607,7 +1610,7 @@
       <div class="coin-chip glass" id="coin-chip"><span class="coin-ic">●</span><b class="num" id="coin-n">0</b><span class="coin-mult" id="coin-mult"></span></div>
       <div class="hrz glass" id="hrz" hidden><span class="hrz-k" id="hrz-k">Z3</span><div class="hrz-track"><i id="hrz-fill"></i></div><span class="hrz-t" id="hrz-t">존 게이지</span></div>
       <div class="zone-card glass" id="zone-card" hidden><div class="zone-head"><b id="zone-title">파워 구간</b><span class="num" id="zone-rem">30초</span></div><div class="zone-bar"><i id="zone-fill"></i></div><div class="zone-sub" id="zone-sub"></div></div>
-      <div class="swan-card glass" id="swan-card" hidden><div class="swan-head"><b>백조 떼 건너기</b><span class="num" id="swan-rem">10초</span></div><div class="swan-bar"><i id="swan-fill"></i></div><div class="swan-sub" id="swan-sub"></div></div>
+      <div class="swan-card glass" id="swan-card" hidden><div class="swan-head"><b id="swan-title">백조 떼 건너기</b><span class="num" id="swan-rem">10초</span></div><div class="swan-bar"><i id="swan-fill"></i></div><div class="swan-sub" id="swan-sub"></div></div>
     </div>
     <div class="arcade-toast" id="arcade-toast" aria-live="polite"><b id="arcade-toast-t"></b><span id="arcade-toast-s"></span></div>
     <div class="boost-veil" id="boost-veil"></div>

@@ -31,6 +31,15 @@ import {
   createSealGeometry, createStationGeometry, createStiltHutGeometry, createTempleGeometry, createVillageGeometry,
   createWaterfallGeometry, createZigguratGeometry,
 } from './biomeModels'
+import {
+  createBasaltGeometry, createCharredTreeGeometry, createFerrisWheelGeometry, createFloatingIsleGeometry,
+  createFountainBridgeGeometry, createFujiGeometry, createKioskGeometry, createLavaFallGeometry, createLavaPoolGeometry,
+  createNamsanGeometry, createPagodaGeometry, createParasolGeometry, createRedBridgeGeometry, createRockArchGeometry,
+  createShipwreckGeometry, createShrineGeometry, createSkylineSegment, createSkyscraperGeometry, createStoneLanternGeometry,
+  createStreetlightGeometry, createSupertallGeometry, createTeahouseGeometry, createToriiGateGeometry, createToriiGeometry,
+  createVentGeometry, createVolcanoBackdropGeometry, createVolcanoConeGeometry, createVolcanoSegment, FERRIS_HUB_Y,
+  type GlowModel,
+} from './venueModels'
 
 /**
  * 코스 월드 — 하늘, 조명, 물, 강둑, 랜드마크, 살아 있는 강변.
@@ -78,12 +87,15 @@ type Side = 1 | -1
 export type TreeKind = 'oak' | 'birch' | 'pine' | 'poplar' | 'willow' | 'maple'
   // 사막·아마존·남극 (src/game/biome.ts)
   | 'palm' | 'cactus' | 'kapok' | 'icespire'
+  // 벚꽃·화산
+  | 'cherry' | 'charred' | 'basalt'
 export type SpectatorPose = 'cheer' | 'wave' | 'stand' | 'clap' | 'sit'
 export type BankPropKind =
   | 'cottage' | 'manor' | 'deer' | 'sheep' | 'heron'
   | 'bench' | 'lamp' | 'jetty' | 'rowboat' | 'tent' | 'flag' | 'shrub'
   | 'rocks' | 'cow' | 'boatshed' | 'picnic' | 'signpost'
   | 'camel' | 'ruin' | 'penguins' | 'igloo' | 'seal' | 'hut' | 'capybara'
+  | 'lavapool' | 'vent' | 'torii' | 'stonelantern' | 'teahouse' | 'streetlight' | 'kiosk' | 'parasol'
 export type SkyObjectKind = 'balloon' | 'blimp' | 'birds'
 
 export interface SceneryPlacement {
@@ -309,6 +321,18 @@ const BALLOON_COLORS: [string, string][] = [
   ['#e94e3c', '#f7e46a'], ['#3f7fd6', '#f2f2f2'], ['#7d5bd6', '#f2a33a'],
 ]
 
+/** 화산·벚꽃·한강·열대 섬 소품이 물가에서 떨어진 거리 (m) */
+const VENUE_PROP_SHORE: Partial<Record<BankPropKind, (random: () => number) => number>> = {
+  lavapool: r => 2.6 + r() * 4, vent: r => 4 + r() * 5, torii: r => 3 + r() * 2,
+  stonelantern: r => 1.8 + r() * 1.5, teahouse: r => 6 + r() * 3, streetlight: r => 1.6 + r() * 0.6,
+  kiosk: r => 5.5 + r() * 3, parasol: r => 1.8 + r() * 2.5,
+}
+
+/** 잎 재질 없이 메시 하나로 서는 '나무' — 얼음 기둥, 불탄 나무, 주상절리 */
+const STANDALONE_TREES: readonly TreeKind[] = ['icespire', 'charred', 'basalt']
+/** 바람에 흔들리지 않는 것 */
+const RIGID_TREES: readonly TreeKind[] = ['icespire', 'cactus', 'charred', 'basalt']
+
 /** 코스별로 같지만 자연스럽게 흩어진 강변 배치. */
 export function createSceneryLayout(courseId: string, biome: Biome = 'temperate'): SceneryLayout {
   const spec = biomeSpec(biome)
@@ -329,6 +353,7 @@ export function createSceneryLayout(courseId: string, biome: Biome = 'temperate'
   const leafFor: Record<TreeKind, number[]> = {
     oak: [0, 1, 2], birch: [3], pine: [4], poplar: [1, 3], willow: [5], maple: [0, 2],
     palm: [0, 3], cactus: [4], kapok: [0, 2], icespire: [0],
+    cherry: [0, 1, 3], charred: [0], basalt: [0],
   }
   for (let i = 0; i < TREE_COUNT; i++) {
     const clustered = random() < 0.35
@@ -462,7 +487,8 @@ export function createSceneryLayout(courseId: string, biome: Biome = 'temperate'
   for (let i = 0; i < PROP_COUNT; i++) {
     const side: Side = i % 2 === 0 ? 1 : -1
     const kind = guaranteed[i] ?? guaranteed[Math.floor(random() * guaranteed.length)]!
-    const shoreOffset = ({
+    // 새 장소의 소품은 따로 본다 — 아래 표에 칸을 보태면 난수 순서가 밀려 예전 장소의 배치가 달라진다
+    const shoreOffset = VENUE_PROP_SHORE[kind]?.(random) ?? ({
       heron: 1.4, jetty: -1.2, rowboat: -1.9, bench: 2.2 + random() * 1.5,
       lamp: 1.8 + random() * 1.2, signpost: 2 + random() * 1.5, flag: 2.5 + random() * 3,
       picnic: 3 + random() * 3, rocks: 0.8 + random() * 1.5, shrub: 1.5 + random() * 4,
@@ -789,6 +815,20 @@ function createTree(
         vine.translate(Math.cos(angle) * 2.6, 8.2 - drop / 2, Math.sin(angle) * 2.6)
         leafParts.push(vine)
       }
+      break
+    }
+    case 'cherry': {
+      // 낮게 갈라진 줄기에서 가지가 옆으로 퍼지고, 꽃구름이 넓고 납작하게 얹힌다
+      stem(0.2, 0.34, 2.0, 0.07)
+      for (const [dx, dz, y] of [[1.6, 0.5, 3.2], [-1.5, 0.3, 3.3], [0.2, -1.5, 3.1], [-0.3, 1.4, 3.4]] as const) {
+        trunkParts.push(tubeBetween(v(0, 1.7, 0), v(dx, y, dz), 0.13, 0.05))
+      }
+      sphere(1.7, wobble * 0.3, 4.0, 0, 1.25, 0.8, 1.2)
+      sphere(1.4, -1.7, 3.6, 0.4, 1.1, 0.8, 1.0)
+      sphere(1.4, 1.7, 3.7, -0.4, 1.1, 0.8, 1.0)
+      sphere(1.2, 0.2, 3.5, -1.6)
+      sphere(1.2, -0.3, 3.7, 1.5)
+      sphere(1.1, 0.4, 4.9, 0.2, 1.2, 0.7, 1.2)
       break
     }
     case 'maple': {
@@ -1638,6 +1678,12 @@ export class World {
   /** 모든 뭉게구름 조각을 담는 빌보드 인스턴스 메시 하나 */
   private cloudPuffs!: THREE.InstancedMesh
   private moonMaterial!: THREE.MeshBasicMaterial
+  /** 용암·창문·가로등 — 조명을 받지 않아 밤에도 밝다. 밝기 1을 넘겨 블룸에 걸린다 */
+  private glowMaterial = new THREE.MeshBasicMaterial({ vertexColors: true })
+  /** 지평선의 먼 실루엣(후지산·화산·남산). 반투명이라 하늘빛에 녹아 멀어 보인다 */
+  private backdropMaterial: THREE.MeshBasicMaterial | null = null
+  private starMaterial: THREE.PointsMaterial | null = null
+  private readonly lightTint = new THREE.Color('#ffffff')
   private skyUniforms = createSkyUniforms()
   private baseWeatherPalette: WeatherBasePalette
   private weatherAppearance = createWeatherAppearance()
@@ -1683,6 +1729,8 @@ export class World {
     this.course = course
     this.biome = biomeSpec(course.venue.biome)
     this.tuftTint.set(this.biome.tufts.tint)
+    if (this.biome.light?.sunColor) this.lightTint.set(this.biome.light.sunColor)
+    this.glowMaterial.color.setScalar(1.35)
     this.path = createCoursePath(course.id)
     this.scene.add(this.courseRoot)
     const p = course.venue.palette
@@ -1811,7 +1859,9 @@ export class World {
 
     // ── 날씨: 코스 구간마다 하나 ───────────────────────────
     const sections = profileSections(course.profile, course.durationSec)
-    this.weather = new WeatherSystem(weatherSeed, course.durationSec, sections, this.biome.weather)
+    this.weather = new WeatherSystem(weatherSeed, course.durationSec, sections, this.biome.weather, {
+      fall: this.biome.fall, night: this.biome.light?.night,
+    })
     this.scene.add(this.weather.root)
     this.applyWeather(this.weather.state)
 
@@ -1824,7 +1874,10 @@ export class World {
     markReflective(this.landmarkGroup)
     for (const node of [...this.treeNodes, ...this.farNodes, ...this.ducks]) markReflective(node.obj)
     for (const node of this.bankProps) {
-      if (['cottage', 'manor', 'boatshed', 'tent', 'jetty', 'lamp', 'flag', 'rowboat', 'hut', 'igloo', 'ruin'].includes(node.kind ?? '')) {
+      if ([
+        'cottage', 'manor', 'boatshed', 'tent', 'jetty', 'lamp', 'flag', 'rowboat', 'hut', 'igloo', 'ruin',
+        'torii', 'teahouse', 'streetlight', 'kiosk', 'lavapool', 'vent', 'parasol',
+      ].includes(node.kind ?? '')) {
         markReflective(node.obj)
       }
     }
@@ -1897,14 +1950,16 @@ export class World {
     const iceMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.32 })
     for (const item of layout.trees) {
       const foliage = this.foliage[item.leaf]!
-      const tree = item.kind === 'icespire'
-        ? new THREE.Mesh(createIceSpireGeometry(Math.round(item.phase * 1000)), iceMaterial)
-        : createTree(item.kind, foliage.material, trunkMaterial, birchMaterial, item.phase, foliage.cards)
-      if (item.kind === 'icespire') tree.castShadow = true
+      const seed = Math.round(item.phase * 1000)
+      const tree = item.kind === 'icespire' ? new THREE.Mesh(createIceSpireGeometry(seed), iceMaterial)
+        : item.kind === 'charred' ? new THREE.Mesh(createCharredTreeGeometry(seed), paintedSmooth)
+          : item.kind === 'basalt' ? new THREE.Mesh(createBasaltGeometry(seed), painted)
+            : createTree(item.kind, foliage.material, trunkMaterial, birchMaterial, item.phase, foliage.cards)
+      if (STANDALONE_TREES.includes(item.kind)) tree.castShadow = true
       tree.position.set(0, 0.7, item.z)
       tree.scale.setScalar(item.scale)
       tree.rotation.y = item.phase
-      tree.rotation.z = item.kind === 'icespire' || item.kind === 'cactus' ? 0 : item.lean
+      tree.rotation.z = RIGID_TREES.includes(item.kind) ? 0 : item.lean
       tree.name = `scenery:tree:${item.kind}`
       this.courseRoot.add(tree)
       this.treeNodes.push({
@@ -2204,6 +2259,14 @@ export class World {
         case 'igloo': prop = new THREE.Mesh(createIglooGeometry(), paintedSmooth); break
         case 'ruin': prop = new THREE.Mesh(createRuinGeometry(), painted); break
         case 'hut': prop = new THREE.Mesh(createStiltHutGeometry(), painted); break
+        case 'lavapool': prop = this.glowing(createLavaPoolGeometry(Math.round(item.phase * 1000)), painted); yaw = item.phase; break
+        case 'vent': prop = this.glowing(createVentGeometry(Math.round(item.phase * 1000)), painted); break
+        case 'torii': prop = new THREE.Mesh(createToriiGeometry(), paintedSmooth); break
+        case 'stonelantern': prop = new THREE.Mesh(createStoneLanternGeometry(), painted); break
+        case 'teahouse': prop = new THREE.Mesh(createTeahouseGeometry(), painted); break
+        case 'streetlight': prop = this.glowing(createStreetlightGeometry(), painted); break
+        case 'kiosk': prop = this.glowing(createKioskGeometry(), painted); break
+        case 'parasol': prop = new THREE.Mesh(createParasolGeometry(Math.round(item.phase * 1000)), painted); yaw = item.phase; break
       }
       void flat
       prop.traverse(node => { if (node instanceof THREE.Mesh) node.castShadow = true })
@@ -2240,15 +2303,26 @@ export class World {
         })
       }
       for (let i = 0; i < 2; i++) {
-        const hills = new THREE.Mesh(
-          biome.ridge === 'dunes' ? createDuneSegment(random, HILL_SEGMENT_LENGTH)
-            : biome.ridge === 'peaks' ? createPeakSegment(random, HILL_SEGMENT_LENGTH)
-              : createHillSegment(random),
-          this.hillMaterial,
-        )
+        let hills: THREE.Mesh
+        if (biome.ridge === 'volcanoes') {
+          // 화산 능선: 몸은 언덕 재질, 분화구와 용암 줄기는 빛나는 재질
+          const model = createVolcanoSegment(random, HILL_SEGMENT_LENGTH)
+          hills = new THREE.Mesh(model.body, this.hillMaterial)
+          hills.add(new THREE.Mesh(model.glow, this.glowMaterial))
+        } else if (biome.ridge === 'skyline') {
+          hills = new THREE.Mesh(createSkylineSegment(random, HILL_SEGMENT_LENGTH), this.glowMaterial)
+        } else {
+          hills = new THREE.Mesh(
+            biome.ridge === 'dunes' ? createDuneSegment(random, HILL_SEGMENT_LENGTH)
+              : biome.ridge === 'peaks' ? createPeakSegment(random, HILL_SEGMENT_LENGTH)
+                : createHillSegment(random),
+            this.hillMaterial,
+          )
+        }
         hills.name = 'scenery:hills'
-        // 숲 띠가 없는 곳은 능선을 당겨 강둑 너머가 비어 보이지 않게 한다
-        const z = side * ((biome.treeline ? 150 : biome.ridge === 'dunes' ? 112 : 128) + random() * 30)
+        // 숲 띠가 없는 곳은 능선을 당겨 강둑 너머가 비어 보이지 않게 한다. 빌딩 숲은 들판 끝에 바로 선다
+        const z = side * ((biome.treeline ? 150 : biome.ridge === 'dunes' ? 112 : biome.ridge === 'skyline' ? 104 : 128)
+          + random() * (biome.ridge === 'skyline' ? 16 : 30))
         hills.position.set(0, 0, z)
         this.courseRoot.add(hills)
         this.farNodes.push({
@@ -2257,6 +2331,57 @@ export class World {
         })
       }
     }
+
+    // ── 지평선의 먼 실루엣 ────────────────────────────────
+    // 보트 앞쪽 하늘에 고정된다 (보트가 원점이라 장면 좌표가 곧 보트 기준이다) — 아무리 저어도 다가오지 않는 먼 산.
+    if (biome.backdrop) {
+      this.backdropMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, fog: false })
+      const geometry = biome.backdrop === 'fuji' ? createFujiGeometry()
+        : biome.backdrop === 'volcano' ? createVolcanoBackdropGeometry()
+          : createNamsanGeometry()
+      const backdrop = new THREE.Mesh(geometry, this.backdropMaterial)
+      backdrop.name = `scenery:backdrop:${biome.backdrop}`
+      // 봉우리가 화면 위쪽 HUD 띠 아래, 강의 소실점 옆에 오게 한다
+      backdrop.position.set(280, -3, biome.backdrop === 'namsan' ? 88 : -88)
+      backdrop.scale.setScalar(0.72)
+      backdrop.renderOrder = -2
+      backdrop.frustumCulled = false
+      this.scene.add(backdrop)
+      markReflective(backdrop)
+    }
+
+    // ── 밤하늘의 별 ───────────────────────────────────────
+    if (biome.light?.night) {
+      const STARS = 600
+      const positions = new Float32Array(STARS * 3)
+      for (let i = 0; i < STARS; i++) {
+        // 지평선 바로 위는 도시 불빛에 묻힌다 — 그 위 반구에 고르게
+        const up = 0.06 + random() * 0.94
+        const around = random() * Math.PI * 2
+        const flat = Math.sqrt(1 - up * up)
+        positions[i * 3] = Math.cos(around) * flat * 380
+        positions[i * 3 + 1] = up * 380
+        positions[i * 3 + 2] = Math.sin(around) * flat * 380
+      }
+      const geometry = new THREE.BufferGeometry()
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+      this.starMaterial = new THREE.PointsMaterial({
+        color: '#eaf2ff', size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0.9, depthWrite: false, fog: false,
+      })
+      const stars = new THREE.Points(geometry, this.starMaterial)
+      stars.name = 'scenery:stars'
+      stars.frustumCulled = false
+      this.scene.add(stars)
+    }
+  }
+
+  /** body는 조명을 받는 재질로, glow는 빛나는 재질로 — 한 물체로 묶는다 */
+  private glowing(model: GlowModel, material: THREE.Material) {
+    const mesh = new THREE.Mesh(model.body, material)
+    const glow = new THREE.Mesh(model.glow, this.glowMaterial)
+    glow.name = 'glow'
+    mesh.add(glow)
+    return mesh
   }
 
   /** 비·눈·바람 입자만 카메라 기준 볼륨에 붙인다. */
@@ -2270,24 +2395,32 @@ export class World {
       this.baseWeatherPalette, weather, this.weatherAppearance, this.biome.tint,
     )
     const b = weather.base
+    // 밤과 화산재 낀 하늘은 날씨가 정한 밝기보다 어둡고, 햇빛(달빛)의 색조가 다르다
+    const light = this.biome.light
+    const night = light?.night === true
+    if (light) {
+      appearance.cloud.multiplyScalar(light.cloud)
+      appearance.sunColor.multiply(this.lightTint)
+    }
     this.skyUniforms.uTop.value.copy(appearance.skyTop)
     this.skyUniforms.uBottom.value.copy(appearance.skyBottom)
-    this.skyUniforms.uHaze.value.copy(appearance.skyBottom).lerp(WHITE, 0.35)
+    // 밤의 지평선은 하얗게 뜨지 않는다
+    this.skyUniforms.uHaze.value.copy(appearance.skyBottom).lerp(WHITE, night ? 0.06 : 0.35)
     this.skyUniforms.uCloud.value.copy(appearance.cloud)
     this.skyUniforms.uSunColor.value.copy(appearance.sunColor)
     // 해가 보이는 정도는 날씨 시스템의 태양 원반과 같은 식을 따른다
     const sunVisible = Math.min(1, b.clear + b.autumn + b.sun + b.wind * 0.35 + b.snow * 0.15)
-    this.skyUniforms.uSunGlow.value = sunVisible * Math.min(1, appearance.sunIntensity / 2.0)
+    this.skyUniforms.uSunGlow.value = night ? 0 : sunVisible * Math.min(1, appearance.sunIntensity / 2.0)
     this.skyUniforms.uCloudCover.value = 0.12 + weather.cloudiness * 0.75
     this.fog.color.copy(appearance.skyBottom)
     this.fog.near = appearance.fogNear
     this.fog.far = appearance.fogFar
-    this.sun.intensity = appearance.sunIntensity
+    this.sun.intensity = appearance.sunIntensity * (light?.sun ?? 1)
     this.sun.color.copy(appearance.sunColor)
-    this.hemi.intensity = appearance.hemiIntensity
+    this.hemi.intensity = appearance.hemiIntensity * (light?.hemi ?? 1)
     this.hemi.color.copy(appearance.skyTop)
     this.hemi.groundColor.copy(appearance.water)
-    this.ambient.intensity = appearance.ambientIntensity
+    this.ambient.intensity = appearance.ambientIntensity * (light?.ambient ?? 1)
     this.skyUniforms.uCloudShade.value = 0.72 - weather.cloudiness * 0.22
     this.cloudMaterial.color.copy(appearance.cloud)
     this.cloudMaterial.opacity = appearance.cloudOpacity
@@ -2308,8 +2441,13 @@ export class World {
       .lerp(new THREE.Color('#e0c060'), appearance.autumn * 0.6)
       .multiplyScalar(0.55 + appearance.foliageLight * 0.5)
     this.shoreMaterial.opacity = 0.22 + b.wind * 0.18 + b.rain * 0.1
-    // 달은 황금빛 오후와 눈 오는 날에 은은하게 보인다
-    this.moonMaterial.opacity = b.sun * 0.7 + b.snow * 0.4 + b.autumn * 0.22 + b.clear * 0.12 + b.wind * 0.2
+    // 달은 황금빛 오후와 눈 오는 날에 은은하게 보인다. 밤에는 구름이 끼지 않는 한 또렷하다
+    this.moonMaterial.opacity = night
+      ? 1 - weather.cloudiness * 0.75
+      : b.sun * 0.7 + b.snow * 0.4 + b.autumn * 0.22 + b.clear * 0.12 + b.wind * 0.2
+    if (this.starMaterial) this.starMaterial.opacity = Math.max(0, 0.9 - weather.cloudiness * 1.1)
+    // 먼 산은 비·눈에 가려진다
+    if (this.backdropMaterial) this.backdropMaterial.opacity = Math.max(0.12, 0.9 - b.rain * 0.62 - b.snow * 0.5 - b.wind * 0.12)
     this.water.setPalette(appearance.water, appearance.waterDeep)
     this.water.setWeather(weather.windStrength, weather.base.rain, appearance.sparkle)
     // 흐리고 비 오는 날은 물이 하늘을 덜 비친다 — 산란광이라 대비가 낮다
@@ -2338,6 +2476,12 @@ export class World {
       mesh.position.y = y
       return mesh
     }
+    const glowOnBank = (model: GlowModel, y = 0.7) => {
+      const mesh = this.glowing(model, painted)
+      mesh.position.y = y
+      return mesh
+    }
+    const night = this.biome.light?.night === true
     const random = seededRandom(`${this.course.id}:landmarks`)
 
     for (const lm of this.course.venue.landmarks) {
@@ -2452,6 +2596,22 @@ export class World {
             }
           }
           g.add(new THREE.Mesh(mergeParts(parts), painted))
+          if (night) {
+            // 밤에는 난간과 케이블을 따라 전구가 켜진다
+            const lights: THREE.BufferGeometry[] = []
+            for (const x of [-2.8, 2.8]) {
+              for (let z = -HALF + 2; z <= HALF - 2; z += 4) {
+                lights.push(paint(new THREE.BoxGeometry(0.34, 0.34, 0.34), '#ffd98a', at(x, DECK_Y + 1.7, z)))
+              }
+              for (let i = 0; i <= 20; i++) {
+                const z = -HALF + (i / 20) * HALF * 2
+                const y = Math.abs(z) > TOWER_Z ? TOWER_H - (Math.abs(z) - TOWER_Z) * 1.1 : cableY(z)
+                lights.push(paint(new THREE.BoxGeometry(0.3, 0.3, 0.3), '#cfe4ff', at(x, y + 0.32, z)))
+              }
+            }
+            for (const z of [-TOWER_Z, TOWER_Z]) lights.push(paint(new THREE.BoxGeometry(0.6, 0.6, 0.6), '#ff3b30', at(0, TOWER_H + 0.3, z)))
+            g.add(new THREE.Mesh(mergeParts(lights), this.glowMaterial))
+          }
           break
         }
 
@@ -2643,6 +2803,14 @@ export class World {
           }
           parts.push(paint(new THREE.BoxGeometry(24, 1.4, 0.3), '#2f4d63', at(0, roofY - 1.0, -0.6)))
           g.add(new THREE.Mesh(mergeParts(parts), painted))
+          if (night) {
+            // 밤 경기장: 지붕 끝의 조명 띠와 불 켜진 전광판
+            const lights: THREE.BufferGeometry[] = [
+              paint(new THREE.BoxGeometry(25, 0.3, 0.3), '#eaf6ff', at(0, roofY + 0.35, -0.9)),
+              paint(new THREE.BoxGeometry(9, 0.9, 0.1), '#7fe3ff', at(0, roofY - 1.0, -0.78)),
+            ]
+            g.add(new THREE.Mesh(mergeParts(lights), this.glowMaterial))
+          }
           g.position.z = BANK_Z + 4
           break
         }
@@ -2665,8 +2833,12 @@ export class World {
           const kinds = this.biome.grove as readonly TreeKind[]
           for (let i = 0; i < kinds.length; i++) {
             const kind = kinds[i]!
-            const leaf = kind === 'pine' ? 4 : kind === 'birch' ? 3 : (i % 2 === 0 ? 0 : 2)
-            const tree = createTree(kind, this.foliage[leaf]!.material, trunkMat, birchMat, random() * Math.PI * 2)
+            // 벚나무는 분홍 잎 팔레트(0·1·3)만 쓴다
+            const leaf = kind === 'pine' ? 4 : kind === 'birch' ? 3 : kind === 'cherry' ? [0, 1, 3][i % 3]! : (i % 2 === 0 ? 0 : 2)
+            const phase = random() * Math.PI * 2
+            const tree: THREE.Object3D = kind === 'charred' ? new THREE.Mesh(createCharredTreeGeometry(Math.round(phase * 1000)), paintedSmooth)
+              : kind === 'basalt' ? new THREE.Mesh(createBasaltGeometry(Math.round(phase * 1000)), painted)
+                : createTree(kind, this.foliage[leaf]!.material, trunkMat, birchMat, phase)
             tree.position.set(-11 + i * 3.6 + (random() - 0.5) * 1.6, 0.7, BANK_Z + 2.5 + random() * 6)
             tree.scale.setScalar(0.85 + random() * 0.4)
             tree.rotation.y = random() * Math.PI * 2
@@ -2708,6 +2880,42 @@ export class World {
           g.add(tree)
           break
         }
+        // ── 화산·벚꽃·한강 야경·열대 섬 (모델은 venueModels.ts) ──
+        case 'volcano': {
+          // 화산은 강둑 너머에 서고 용암 강이 물가까지 흘러온다
+          const SHORE = 44
+          g.add(glowOnBank(createVolcanoConeGeometry(Math.round(random() * 1e6), SHORE)))
+          g.position.z = BANK_Z + SHORE
+          break
+        }
+        case 'lavafall': g.add(glowOnBank(createLavaFallGeometry(Math.round(random() * 1e6)))); g.position.z = BANK_Z + 10; break
+        case 'rockarch':
+          g.add(onBank(createRockArchGeometry(this.course.venue.biome === 'tropical' ? 'coral' : 'basalt'), painted, 0))
+          break
+        case 'toriigate': g.add(onBank(createToriiGateGeometry(), paintedSmooth, 0)); break
+        case 'pagoda': g.add(onBank(createPagodaGeometry(), painted)); g.position.z = BANK_Z + 10; break
+        case 'redbridge': g.add(onBank(createRedBridgeGeometry(), painted, 0)); break
+        case 'shrine': g.add(onBank(createShrineGeometry(), painted)); g.position.z = BANK_Z + 12; break
+        case 'fountainbridge': g.add(glowOnBank(createFountainBridgeGeometry(), 0)); break
+        case 'skyscraper': g.add(glowOnBank(createSkyscraperGeometry(Math.round(random() * 1e6)))); g.position.z = BANK_Z + 16; break
+        case 'supertall': g.add(glowOnBank(createSupertallGeometry(Math.round(random() * 1e6)))); g.position.z = BANK_Z + 22; break
+        case 'floatingisle': g.add(glowOnBank(createFloatingIsleGeometry())); g.position.z = BANK_Z + 8; break
+        case 'ferris': {
+          // 바퀴는 다가오는 배와 강을 비스듬히 마주 본다. 축 높이에 올려 로컬 Z로 천천히 돌린다
+          const model = createFerrisWheelGeometry()
+          const turn = new THREE.Group()
+          const wheel = new THREE.Group()
+          wheel.add(new THREE.Mesh(model.wheel, paintedSmooth), new THREE.Mesh(model.lights, this.glowMaterial))
+          wheel.position.y = 0.7 + FERRIS_HUB_Y
+          wheel.userData.spin = 0.11
+          this.spinners.push(wheel)
+          turn.add(onBank(model.frame, painted), wheel)
+          turn.rotation.y = Math.PI + 0.69
+          g.add(turn)
+          g.position.z = BANK_Z + 11
+          break
+        }
+        case 'shipwreck': g.add(onBank(createShipwreckGeometry(), painted, 0)); g.position.z = BANK_Z + 2.2; break
       }
       g.name = `landmark:${lm.kind}`
       g.userData.landmarkName = lm.name
@@ -2800,7 +3008,11 @@ export class World {
 
     // 풍차 날개는 바람 세기에 따라 빨라진다
     const spin = animationTimeSec * (0.35 + wind * 0.9)
-    for (const s of this.spinners) s.rotation.z = spin
+    // 대관람차처럼 제 빠르기가 있는 것은 바람과 상관없이 돈다
+    for (const s of this.spinners) {
+      const own = s.userData.spin as number | undefined
+      s.rotation.z = own === undefined ? spin : animationTimeSec * own
+    }
     this.water.update(animationTimeSec, distance)
     this.sky.position.x = cameraX
     this.skyUniforms.uTime.value = animationTimeSec
@@ -2815,7 +3027,7 @@ export class World {
       this.placeOnPath(node.obj, distance + along, node.baseZ, node.baseYaw)
       node.obj.position.y = node.baseY
       // 얼음과 선인장은 바람에 흔들리지 않는다
-      const supple = node.kind === 'icespire' || node.kind === 'cactus' ? 0
+      const supple = RIGID_TREES.includes(node.kind as TreeKind) ? 0
         : node.kind === 'poplar' || node.kind === 'birch' || node.kind === 'palm' ? 1.8 : node.kind === 'willow' ? 1.3 : 0.8
       node.obj.rotation.z = Math.sin(animationTimeSec * 1.5 + node.phase)
         * (0.02 + wind * 0.04) * supple

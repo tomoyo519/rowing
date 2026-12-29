@@ -79,6 +79,8 @@ const RAINBOW_SEC = 80
 const RAIN_COUNT = 160
 const SNOW_COUNT = 80
 const WIND_COUNT = 24
+/** 날씨와 상관없이 늘 날리는 것(벚꽃잎·불티)의 개수 */
+const FALL_COUNT = 70
 const FALLBACK_SECTION_SEC = 300
 
 /** 한 구간의 날씨를 뽑는 가중치. 밝은 날이 2/3 이상이다. */
@@ -449,6 +451,37 @@ function createRainbowGeometry() {
   return geometry
 }
 
+/**
+ * 꽃잎·불티 한 점의 모양 — 가장자리가 부드러운 원. 점 스프라이트는 그대로 두면 네모로 찍힌다.
+ * 캔버스 없이 픽셀을 직접 채운다 (테스트 환경에는 DOM이 없다).
+ */
+function roundSprite() {
+  const size = 32
+  const data = new Uint8Array(size * size * 4)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const d = Math.hypot(x - (size - 1) / 2, y - (size - 1) / 2) / (size / 2)
+      const offset = (y * size + x) * 4
+      data[offset] = 255
+      data[offset + 1] = 255
+      data[offset + 2] = 255
+      data[offset + 3] = Math.round(smoothstep((1 - d) / 0.45) * 255)
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat)
+  texture.magFilter = THREE.LinearFilter
+  texture.minFilter = THREE.LinearFilter
+  texture.needsUpdate = true
+  return texture
+}
+
+/** 장소가 날씨에 보태는 것 — 늘 날리는 꽃잎·불티, 해 대신 달이 뜨는 밤 (src/game/biome.ts) */
+export interface WeatherAmbient {
+  /** speed는 떨어지는 빠르기(눈 = 1), 음수면 위로 떠오른다 */
+  fall?: { color: string; size: number; opacity: number; speed: number }
+  night?: boolean
+}
+
 /** 고정된 소수의 draw object로 모든 날씨 효과를 표현한다. */
 export class WeatherSystem {
   /** 태양과 무지개는 월드의 먼 하늘에 고정된다. */
@@ -464,6 +497,11 @@ export class WeatherSystem {
   private snowSeeds = new Float32Array(SNOW_COUNT * 4)
   private windPositions = new Float32Array(WIND_COUNT * 2 * 3)
   private windSeeds = new Float32Array(WIND_COUNT * 4)
+  private fallPositions = new Float32Array(FALL_COUNT * 3)
+  private fallSeeds = new Float32Array(FALL_COUNT * 4)
+  private fall: THREE.Points | null = null
+  private fallSpeed = 0
+  private night: boolean
 
   private rainMaterial = new THREE.LineBasicMaterial({
     color: '#a8d8ee', transparent: true, opacity: 0, depthWrite: false, depthTest: true,
@@ -492,7 +530,11 @@ export class WeatherSystem {
   private rainbow: THREE.Mesh
   private sunGroup = new THREE.Group()
 
-  constructor(seed: string, durationSec: number, sections?: readonly WeatherSection[], allowed?: readonly WeatherKind[]) {
+  constructor(
+    seed: string, durationSec: number, sections?: readonly WeatherSection[], allowed?: readonly WeatherKind[],
+    ambient: WeatherAmbient = {},
+  ) {
+    this.night = ambient.night === true
     this.root.name = 'weather-fx'
     this.precipitationRoot.name = 'weather-precipitation'
     this.schedule = createWeatherSchedule(seed, durationSec, sections, allowed)
@@ -554,6 +596,32 @@ export class WeatherSystem {
     this.sunGroup.add(halo, core)
 
     this.precipitationRoot.add(this.rain, this.snow, this.wind)
+    if (ambient.fall) {
+      // 다른 입자의 난수 순서를 건드리지 않게 따로 뽑는다
+      const fallRandom = seededRandom(`${seed}:fall`)
+      for (let i = 0; i < FALL_COUNT; i++) {
+        const offset = i * 4
+        this.fallSeeds[offset] = fallRandom() * 2 - 1
+        this.fallSeeds[offset + 1] = fallRandom()
+        this.fallSeeds[offset + 2] = fallRandom()
+        this.fallSeeds[offset + 3] = fallRandom() * Math.PI * 2
+      }
+      const fallGeometry = new THREE.BufferGeometry()
+      fallGeometry.setAttribute(
+        'position',
+        new THREE.BufferAttribute(this.fallPositions, 3).setUsage(THREE.DynamicDrawUsage),
+      )
+      this.fallSpeed = ambient.fall.speed
+      this.fall = new THREE.Points(fallGeometry, new THREE.PointsMaterial({
+        color: ambient.fall.color, size: ambient.fall.size, sizeAttenuation: true, map: roundSprite(),
+        transparent: true, opacity: ambient.fall.opacity, depthWrite: false, depthTest: true,
+        // 불티는 스스로 빛난다
+        blending: ambient.fall.speed < 0 ? THREE.AdditiveBlending : THREE.NormalBlending,
+      }))
+      this.fall.name = 'weather-fall'
+      this.fall.frustumCulled = false
+      this.precipitationRoot.add(this.fall)
+    }
     this.root.add(this.rainbow, this.sunGroup, this.precipitationRoot)
     this.update(0, 0)
   }
@@ -579,12 +647,42 @@ export class WeatherSystem {
     this.snow.visible = snowOpacity > 0.002
     this.wind.visible = windOpacity > 0.002
     this.rainbow.visible = this.rainbowMaterial.opacity > 0.002
-    this.sunGroup.visible = sunOpacity > 0.002
+    // 밤에는 해가 없다 — 달과 별은 world.ts가 그린다
+    this.sunGroup.visible = !this.night && sunOpacity > 0.002
 
     if (this.rain.visible) this.updateRain(animationTimeSec)
     if (this.snow.visible) this.updateSnow(animationTimeSec)
     if (this.wind.visible) this.updateWind(animationTimeSec)
+    if (this.fall) this.updateFall(animationTimeSec)
     return this.state
+  }
+
+  /** 꽃잎·불티: 눈처럼 흔들리며 떨어지거나(speed > 0) 떠오른다(speed < 0). 바람이 세면 옆으로 더 밀린다 */
+  private updateFall(timeSec: number) {
+    const wind = this.state.windStrength
+    for (let i = 0; i < FALL_COUNT; i++) {
+      const seed = i * 4
+      const depth = 6 + this.fallSeeds[seed + 2]! * 40
+      const xRange = depth * 0.5
+      const ySpan = depth * 0.56
+      const phase = this.fallSeeds[seed + 3]!
+      const x = wrap(
+        this.fallSeeds[seed]! * xRange
+          + Math.sin(timeSec * 1.1 + phase) * (0.35 + depth * 0.016)
+          + timeSec * (0.25 + wind * 0.9),
+        -xRange, xRange * 2,
+      )
+      const y = wrap(
+        this.fallSeeds[seed + 1]! * ySpan
+          - timeSec * this.fallSpeed * (0.6 + (phase / (Math.PI * 2)) * 0.7),
+        -depth * 0.22, ySpan,
+      )
+      const offset = i * 3
+      this.fallPositions[offset] = x
+      this.fallPositions[offset + 1] = y
+      this.fallPositions[offset + 2] = -depth
+    }
+    ;(this.fall!.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true
   }
 
   private updateRain(timeSec: number) {

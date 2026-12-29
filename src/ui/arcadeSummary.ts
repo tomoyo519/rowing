@@ -35,7 +35,7 @@ export function renderArcadeSummary(host: HTMLElement, s: ArcadeSummary, ctx: Su
   const tiles: [string, string][] = []
   if (s.strokes > 0) tiles.push(['최장 콤보', `${s.comboBest}<span>· 좋은 스트로크 ${s.goodStrokes}/${s.strokes}</span>`])
   if (s.zones.attempted > 0) tiles.push(['파워 구간', `${s.zones.successes}<span>/ ${s.zones.attempted} 성공</span>`])
-  if (s.swans.attempts > 0) tiles.push(['백조 떼', `${s.swans.successes}<span>/ ${s.swans.attempts} 통과</span>`])
+  if (s.swans.attempts > 0) tiles.push([escapeHtml(s.crossing ?? '백조 떼'), `${s.swans.successes}<span>/ ${s.swans.attempts} 통과</span>`])
   if (s.checkpoints.length > 0) tiles.push(['체크포인트 리드', `${s.checkpoints.filter(p => p.gap >= 0).length}<span>/ ${s.checkpoints.length}</span>`])
   if (s.hrBoosts > 0) tiles.push(['심박 부스트', `${s.hrBoosts}<span>회</span>`])
   if (tiles.length) {

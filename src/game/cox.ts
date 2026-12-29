@@ -4,6 +4,10 @@ import type { SwanEvent } from './wildlife'
 import type { CheckpointPass } from './checkpoints'
 import type { HrEvent } from './hrZone'
 import { seededRandom } from './random'
+import { biomeSpec, type CrossingSpec } from './biome'
+
+/** 장소를 모르면 템스강의 백조 떼 */
+const DEFAULT_CROSSING = biomeSpec(undefined).crossing
 
 /**
  * 콕스(cox) — 노 젓는 사람 옆에서 짧게 외치는 코치.
@@ -85,7 +89,8 @@ export class Cox {
   /** 마지막으로 돌려준 줄의 톤 — 효과음·자막 색을 고른다 */
   lastTone: CoxTone = 'mid'
 
-  constructor(seed = 'cox') {
+  /** crossing은 이 장소에서 강을 건너는 떼 (백조·펭귄…) — 사건 문구에 이름이 들어간다 */
+  constructor(seed = 'cox', private readonly crossing: CrossingSpec = DEFAULT_CROSSING) {
     this.random = seededRandom(`${seed}:cox`)
   }
 
@@ -175,7 +180,7 @@ export class Cox {
 
   /** 사건 한 줄. 4초 안에 다른 말이 있었으면 건너뛴다 (콤보 10은 끊김보다 덜 중요하다는 식의 우선순위는 두지 않는다) */
   event(e: CoxEvent, elapsed: number): string | null {
-    const line = lineFor(e)
+    const line = lineFor(e, this.crossing)
     if (!line) return null
     if (!this.canSpeak(elapsed)) return null
     return this.speak(elapsed, line, false, toneFor(e))
@@ -209,15 +214,15 @@ export function toneFor(e: CoxEvent): CoxTone {
 }
 
 /** 사건 → 문구. 말할 게 없으면 null */
-export function lineFor(e: CoxEvent): string | null {
+export function lineFor(e: CoxEvent, crossing: CrossingSpec = DEFAULT_CROSSING): string | null {
   switch (e.kind) {
     case 'combo-milestone': return COMBO_LINES[e.count] ?? `${e.count} 콤보!`
     case 'combo-break': return '괜찮아요. 다시 쌓아요'
     case 'zone-soon': return '10초 뒤 파워 구간. 호흡 넣고'
     case 'zone-start': return '파워 구간! 30초 전력!'
     case 'zone-end': return e.success ? '성공! 다시 숨 고르고' : '아깝다. 다음 구간에서 다시'
-    case 'swans-appear': return '백조 떼! 10초 안에 지나가요'
-    case 'swans-result': return e.success ? '통과! 멋져요' : '백조가 먼저 갔어요. 괜찮아요'
+    case 'swans-appear': return `${crossing.group}! 10초 안에 지나가요`
+    case 'swans-result': return e.success ? '통과! 멋져요' : `${crossing.subject} 먼저 갔어요. 괜찮아요`
     case 'hr-boost': return '심박 존 완성! 10초 부스트!'
     case 'hr-high': return '심박 높아요. 길게 내쉬어요'
     case 'checkpoint': {

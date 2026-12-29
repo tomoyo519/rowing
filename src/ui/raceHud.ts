@@ -1,4 +1,5 @@
 import type { Course } from '../game/courses'
+import { biomeSpec } from '../game/biome'
 import type { Metrics } from '../game/state'
 import {
   localPathPoint, PACE_LANE_OFFSET, PLAYER_LANE_OFFSET, SHARK_LANE_OFFSET, type CoursePath,
@@ -507,7 +508,7 @@ export class RaceHud {
   }
 
   /**
-   * 미니맵: 강은 중립적인 청회색(상태색이 아니다), 세 보트는 모양으로 구분한다 —
+   * 미니맵: 강과 땅은 장소의 색이다 (src/game/biome.ts의 mini — 채도가 낮아 상태색과 겹치지 않는다). 세 보트는 모양으로 구분한다 —
    * 나는 삼각형, 페이스 보트는 찬 점, 지난 최고 기록은 빈 고리. 표식마다 2px 어두운 테두리가 있어 강 위에서도 보인다.
    * 다음 구간 경계는 강을 가로지르는 막대 — 페이스 보트가 속도를 바꿀 자리가 코스 띠와 같은 색으로 보인다.
    */
@@ -555,15 +556,16 @@ export class RaceHud {
       ctx.lineJoin = 'round'
       ctx.stroke()
     }
-    // 강둑 사이의 땅, 강, 가운데 하이라이트, 둑선
-    drawPath(0, 'rgba(34,58,44,.75)', BANK_MINI_OFFSET * 2 * scaleSide)
+    // 강둑 사이의 땅, 강, 가운데 하이라이트, 둑선 — 색은 장소를 따른다 (사막은 모래, 남극은 얼음)
+    const venue = biomeSpec(this.course?.venue.biome)
+    drawPath(0, venue.mini.land, BANK_MINI_OFFSET * 2 * scaleSide)
     const river = ctx.createLinearGradient(0, 0, 0, size)
-    river.addColorStop(0, 'rgba(96,128,152,.55)')
-    river.addColorStop(1, 'rgba(150,186,208,.85)')
+    river.addColorStop(0, venue.mini.river[0])
+    river.addColorStop(1, venue.mini.river[1])
     drawPath(0, river, 13)
     drawPath(0, 'rgba(255,255,255,.14)', 2)
-    drawPath(BANK_MINI_OFFSET, 'rgba(214,226,214,.4)', 1.2)
-    drawPath(-BANK_MINI_OFFSET, 'rgba(214,226,214,.4)', 1.2)
+    drawPath(BANK_MINI_OFFSET, venue.mini.bank, 1.2)
+    drawPath(-BANK_MINI_OFFSET, venue.mini.bank, 1.2)
 
     // 다음 구간 경계
     if (m.boundaryAlong !== null && m.nextStep && m.boundaryAlong > -20 && m.boundaryAlong < 440) {
@@ -615,7 +617,7 @@ export class RaceHud {
       ctx.stroke()
       ctx.setLineDash([])
     }
-    // 백조 떼: 강을 가로지르는 흰 점 넷
+    // 강을 건너는 떼(백조·펭귄·악어…): 강을 가로지르는 점 넷. 색은 장소의 동물을 따른다
     if (zm.swanAlong !== null && zm.swanAlong > -30 && zm.swanAlong < 440) {
       for (let i = 0; i < 4; i++) {
         const p = mapPoint(zm.swanAlong, -7 + i * 4.6)
@@ -625,7 +627,7 @@ export class RaceHud {
         ctx.fill()
         ctx.beginPath()
         ctx.arc(p.x, p.y, 1.6, 0, Math.PI * 2)
-        ctx.fillStyle = '#fff'
+        ctx.fillStyle = venue.crossing.dot
         ctx.fill()
       }
     }

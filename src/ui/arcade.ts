@@ -6,7 +6,7 @@ import { createPowerZones, PowerZoneTracker, type ZoneEvent } from '../game/powe
 import { createCheckpoints, CheckpointTracker, type CheckpointPass } from '../game/checkpoints'
 import { SwanCrossing, type SwanEvent } from '../game/wildlife'
 import { WeatherBonusTracker } from '../game/weatherBonus'
-import { biomeSpec } from '../game/biome'
+import { biomeSpec, type CrossingSpec } from '../game/biome'
 import { profileSections } from '../game/profile'
 import { Cox, type CoxEvent } from '../game/cox'
 import { HrZoneGauge, loadMaxHr, targetZoneForTier, type HrEvent } from '../game/hrZone'
@@ -51,6 +51,8 @@ export interface ArcadeSummary {
   zones: { attempted: number; successes: number }
   checkpoints: CheckpointPass[]
   swans: { attempts: number; successes: number }
+  /** 강을 건넌 떼의 이름 (백조 떼·펭귄 떼…) — 요약 타일의 제목 */
+  crossing?: string
   hrBoosts: number
   daily: DailyChallenge | null
   friendGhostName: string | null
@@ -70,6 +72,8 @@ export class Arcade {
   private zones = new PowerZoneTracker([])
   private checkpoints = new CheckpointTracker([])
   private swans: SwanCrossing | null = null
+  /** 이 장소에서 강을 건너는 떼 — 템스강은 백조, 남극은 펭귄 (src/game/biome.ts) */
+  private crossing: CrossingSpec = biomeSpec(undefined).crossing
   private weather: WeatherBonusTracker | null = null
   private cox = new Cox()
   private hr = new HrZoneGauge()
@@ -115,8 +119,9 @@ export class Arcade {
     this.zones = new PowerZoneTracker(createPowerZones(seed, o.course.profile, D))
     this.checkpoints = new CheckpointTracker(createCheckpoints(o.course.venue.landmarks, o.total))
     this.swans = new SwanCrossing(seed, D)
+    this.crossing = biomeSpec(o.course.venue.biome).crossing
     this.weather = new WeatherBonusTracker(seed, D, profileSections(o.course.profile, D), biomeSpec(o.course.venue.biome).weather)
-    this.cox = new Cox(seed)
+    this.cox = new Cox(seed, this.crossing)
     this.hr = new HrZoneGauge(loadMaxHr(), targetZoneForTier(o.tierId))
     this.ledger = new CoinLedger()
     this.mult = 1
@@ -125,7 +130,7 @@ export class Arcade {
     this.stoppedFor = 0
     this.lastStepLabel = null
     this.lastFeedbackDue = 0
-    this.hud.start({ hasHr: o.hasHr, targetZone: this.hr.targetZone })
+    this.hud.start({ hasHr: o.hasHr, targetZone: this.hr.targetZone, crossing: this.crossing.group })
     this.raceHud.setStripMarkers(this.zones.zones)
     if (o.friendGhostName) this.raceHud.setGhostLabel(`친구 ${o.friendGhostName}`)
   }
@@ -270,16 +275,17 @@ export class Arcade {
         }
         break
       case 'swans-appear':
-        this.hud.toast('백조 떼!', '10초 안에 통과하세요', 'warn')
+        this.hud.toast(`${this.crossing.group}!`, '10초 안에 통과하세요', 'warn')
         break
       case 'swans-result':
         if (e.success) {
-          this.coins('백조 통과', COIN_RULES.swans)
+          this.coins(`${this.crossing.one} 통과`, COIN_RULES.swans)
           this.voice.coin()
-          this.ambience.cue('duck')
-          this.hud.toast('백조 통과!', `${Math.max(0, e.margin).toFixed(1)}초 남기고 · +${COIN_RULES.swans} 코인`, 'win')
+          // 오리 소리는 오리를 닮은 떼(백조·원앙·오리배)에만
+          if (this.crossing.quack) this.ambience.cue('duck')
+          this.hud.toast(`${this.crossing.one} 통과!`, `${Math.max(0, e.margin).toFixed(1)}초 남기고 · +${COIN_RULES.swans} 코인`, 'win')
         } else {
-          this.hud.toast('백조가 먼저 갔어요', '다음엔 조금만 더', 'info')
+          this.hud.toast(`${this.crossing.subject} 먼저 갔어요`, '다음엔 조금만 더', 'info')
         }
         break
       case 'checkpoint': {
@@ -350,6 +356,7 @@ export class Arcade {
       zones: { attempted: this.zones.attempted, successes: this.zones.successes },
       checkpoints: [...this.checkpoints.passes],
       swans: { attempts: this.swans?.attempts ?? 0, successes: this.swans?.successes ?? 0 },
+      crossing: this.crossing.group,
       hrBoosts: this.hr.boosts,
       daily: o?.daily ?? null,
       friendGhostName: o?.friendGhostName ?? null,
