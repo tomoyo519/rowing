@@ -36,8 +36,9 @@ describe('기록 하나의 기준 스플릿 환산', () => {
   it(`${PERSONAL_PACE_MIN_SECONDS}초보다 짧거나 페이스가 말이 안 되는 기록은 쓰지 않는다`, () => {
     expect(baseEquivalent(rec({ elapsed: 120 }))).toBeNull()
     expect(baseEquivalent(rec({ avgSplit: Infinity }))).toBeNull()
-    expect(baseEquivalent(rec({ avgSplit: 30 }))).toBeNull()
-    expect(baseEquivalent(rec({ avgSplit: 500 }))).toBeNull()
+    // 거리로 낸 페이스도 같은 값인 기록 — 정말 그 페이스로 간 것이다
+    expect(baseEquivalent(rec({ avgSplit: 30, distance: 20000 }))).toBeNull()
+    expect(baseEquivalent(rec({ avgSplit: 500, distance: 1200 }))).toBeNull()
     expect(baseEquivalent(rec({ avgSplit: NaN, paceSplit: undefined }))).toBeNull()
   })
 })
@@ -79,12 +80,12 @@ describe('내 페이스가 화면 페이스로 잰 값인지 (measured)', () => 
       rec({ at: '2026-12-22T11:00:00.000Z', courseId: 'gone', avgSplit: 98, paceSplit: 100 }),
       rec({ at: '2026-12-21T11:00:00.000Z', courseId: 'gone', avgSplit: 99, paceSplit: 102 }),
     ])!
-    expect(p).toEqual({ split: 101, measured: true })
+    expect(p).toEqual({ split: 101, scale: 1, measured: true })
   })
 
   it('예전 빌드의 기록(거리로 낸 평균뿐)이 하나라도 섞이면 false — 달리면서 다시 맞춘다', () => {
     const old = rec({ at: '2026-12-20T11:00:00.000Z', courseId: 'gone', avgSplit: 98.6 })
-    expect(personalPace([old])).toEqual({ split: 99, measured: false })
+    expect(personalPace([old])).toEqual({ split: 99, scale: 1, measured: false })
     expect(personalPace([rec({ at: '2026-12-22T11:00:00.000Z', courseId: 'gone', avgSplit: 98, paceSplit: 100 }), old])!.measured).toBe(false)
   })
 
@@ -102,8 +103,36 @@ describe('내 페이스가 화면 페이스로 잰 값인지 (measured)', () => 
     expect(personalPace([])).toBeNull()
   })
 
-  it('레이스가 받는 범위(1:10~4:00) 안으로 자른다 — 티어에 보이는 숫자로 실제 출발한다', () => {
-    expect(personalPace([rec({ courseId: 'gone', avgSplit: 62 })])!.split).toBe(70)
-    expect(personalPace([rec({ courseId: 'gone', avgSplit: 290 })])!.split).toBe(240)
+  it('레이스가 받는 범위(1:10~15:00) 안으로 자른다 — 티어에 보이는 숫자로 실제 출발한다', () => {
+    expect(personalPace([rec({ courseId: 'gone', avgSplit: 62, distance: 9677 })])!.split).toBe(70)
+    expect(personalPace([rec({ courseId: 'gone', avgSplit: 290, distance: 2069 })])!.split).toBe(290)
+    // 화면 페이스가 16:40인 기기 (거리로는 1:40)
+    expect(personalPace([rec({ courseId: 'gone', avgSplit: 1000 })])!.split).toBe(900)
+  })
+})
+
+describe('페이스 눈금이 거리와 다른 기기의 기록 (화면 8:00, 거리로는 1:40)', () => {
+  // 20분에 6000m (거리로 1:40)인데 화면 페이스의 평균은 8:00이다
+  const scaled = (at: string, split = 480) => rec({ at, courseId: 'gone', avgSplit: split, paceSplit: split })
+  const plain = (at: string, split = 100) => rec({ at, courseId: 'gone', avgSplit: split, paceSplit: split })
+
+  it('화면 페이스 그대로 내 페이스가 되고, 배율을 같이 돌려준다', () => {
+    expect(personalPace([scaled('2026-12-29T11:00:00.000Z')])).toEqual({ split: 480, scale: 4.8, measured: true })
+  })
+
+  it('가장 최근 기록과 눈금이 같은 기록끼리만 평균 낸다', () => {
+    const h = [scaled('2026-12-29T11:00:00.000Z', 480), plain('2026-12-28T11:00:00.000Z'), scaled('2026-12-27T11:00:00.000Z', 500), plain('2026-12-26T11:00:00.000Z')]
+    expect(personalPace(h)!.split).toBe(490)
+    // 지금 연결된 기기가 같은 자라는 걸 알면 그 기록만 쓴다
+    expect(personalPace(h, undefined, 1)).toEqual({ split: 100, scale: 1, measured: true })
+    expect(personalPace(h, undefined, 4.8)!.split).toBe(490)
+  })
+
+  it('지금 기기와 눈금이 같은 기록이 없으면 null — 달리면서 잰다', () => {
+    expect(personalPace([plain('2026-12-28T11:00:00.000Z')], undefined, 4.8)).toBeNull()
+  })
+
+  it('물 위의 페이스가 말이 안 되면(화면 8:00인데 거리로 0:30) 쓰지 않는다', () => {
+    expect(baseEquivalent(rec({ avgSplit: 480, distance: 20000 }))).toBeNull()
   })
 })

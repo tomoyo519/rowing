@@ -62,6 +62,8 @@ export class StrokeEngine {
   phase = 0
   /** 현재 스트로크 레이트 (spm) — 표시/애니메이션용으로 평활화된 값 */
   spm = 0
+  /** 젓는 동안 위상이 캐치를 지난 횟수 — 스트로크 수를 안 보내는 기기에서 스트로크 수를 대신한다 */
+  cycles = 0
 
   private lastStrokeCount: number | null = null
   private targetSpm = 0
@@ -181,6 +183,7 @@ export class StrokeEngine {
       if (this.phase >= 1) {
         const wraps = Math.floor(this.phase)
         this.phase -= wraps
+        this.cycles += wraps
         for (let i = 0; i < wraps; i++) this.advanceWobble()
       }
     } else {
@@ -210,6 +213,7 @@ export class StrokeEngine {
   reset() {
     this.phase = 0
     this.spm = 0
+    this.cycles = 0
     this.targetSpm = 0
     this.lastStrokeCount = null
     this.lastCatchAt = -1

@@ -5,6 +5,7 @@ import type { WindowStats } from './feedback'
 import type { Course } from './courses'
 import type { RowerSample } from '../types'
 import type { GhostTrack } from './ghost'
+import { isScaled, paceUnit } from './paceScale'
 import {
   RivalChase, SharkChase, type GameModeId, type ModeEvent, type RivalView, type SharkView,
 } from './modes'
@@ -125,9 +126,21 @@ const PACE_CHECK_MIN_SPEED = 1.0
  * 하한이 1:30이던 때엔 거리를 후하게 치는 콘솔(EXCIDER ER: 30분 평균 1:38.6)에서 센 구간의 목표를 따라갈 여유가 없었다.
  */
 export const BASE_SPLIT_MIN = 70
-export const BASE_SPLIT_MAX = 240
-/** 레이스 중 목표 페이스를 한 번에 옮기는 폭 (초/500m) */
+/** 15:00 — 페이스를 5~10분대로 보내는 콘솔(EXCIDER ER)의 목표도 담는다. 예전 상한은 4:00이었다 */
+export const BASE_SPLIT_MAX = 900
+/** 레이스 중 목표 페이스를 한 번에 옮기는 폭 (초/500m). 목표가 느린 기기에서는 paceUnit을 곱한다 */
 export const BASE_SPLIT_STEP = 5
+/**
+ * 페이스 눈금이 거리와 다른 기기에서, 목표가 내 화면 페이스와 터무니없이 다른지 보는 시각 (초).
+ * 고정 티어(2:15)나 예전 기록에서 온 목표는 그런 기기의 눈금(8:00)과 맞지 않는다 — 그대로 두면 게이지가 끝에 붙고 페이스 보트가 사라진다.
+ */
+export const SCALE_GUARD_AFTER_SEC = 10
+/** 그때 돌아보는 시간 (초) */
+const SCALE_GUARD_WINDOW_SEC = 6
+/** 물려받은 배율의 무게 — 화면 페이스로 이만큼(m) 저은 것과 같게 친다 */
+const SCALE_PRIOR_METERS = 60
+/** 판정 순간의 배율(한 번 잰 값)의 무게 (m) */
+const SCALE_SEED_METERS = 5
 /*
  * 페이스 보트를 내 페이스에 맞추기 (syncPace).
  *
@@ -162,8 +175,11 @@ const PACE_FOLLOW_RETRY_SEC = 10
 /** 끝나기 직전(초)에는 다시 맞추지 않는다 — 결승선이 코앞에서 옮겨지면 헷갈린다 */
 const PACE_FOLLOW_QUIET_END_SEC = 30
 
-/** 왜 맞췄는지: calibrate = 출발 직후의 자동 맞춤, follow = 따라오기(벌어져서), manual = 사람이 단추를 눌러서 */
-export type PaceSyncKind = 'calibrate' | 'follow' | 'manual'
+/**
+ * 왜 맞췄는지: calibrate = 출발 직후의 자동 맞춤, follow = 따라오기(벌어져서), manual = 사람이 단추를 눌러서,
+ * scale = 기기의 페이스 눈금이 목표와 달라서 (곧 calibrate로 한 번 더 맞춘다)
+ */
+export type PaceSyncKind = 'calibrate' | 'follow' | 'manual' | 'scale'
 
 /** syncPace의 결과 */
 export interface PaceSync {
@@ -181,11 +197,15 @@ export type SpeedSource = 'pace' | 'power' | 'distance' | 'none'
 
 export interface Metrics {
   distance: number
-  /** 현재 보트 속도 (m/s) */
+  /** 화면 페이스의 속도 (m/s) — 기기가 보낸 페이스를 관성으로 다듬은 값 */
   speed: number
+  /** 물 위를 가는 속도 (m/s) — 물보라·카메라·백조처럼 화면의 움직임에 쓴다. 페이스 눈금이 같은 기기에서는 speed와 같다 */
+  worldSpeed: number
   elapsed: number
   remaining: number
+  /** 화면 페이스 (초/500m) — 기기가 보낸 값 */
   split: number
+  /** 화면 페이스의 평균 (초/500m) — 화면 속도를 적분한 거리로 낸다. 거리로 낸 값이 아니다 */
   avgSplit: number
   spm: number
   power: number
@@ -201,11 +221,19 @@ export interface Metrics {
   gapTotal: number
   /** 따라오기가 켜져 있는지 — 켜져 있으면 "내 페이스로 맞추기" 단추는 필요 없다 */
   paceFollows: boolean
-  /** 페이스 보트의 현재 속도 (m/s) */
+  /** 페이스 보트가 물 위를 가는 속도 (m/s) */
   paceSpeed: number
   progress: number
   /** 지금 이 순간 코스가 요구하는 스플릿 (초/500m) */
   targetSplit: number
+  /** 기준 스플릿 (초/500m, 강도 1.0) */
+  baseSplit: number
+  /** 초 단위 문턱에 곱하는 눈금 (game/paceScale.ts) — 목표가 4:00보다 느린 기기에서 2·4·8 */
+  paceUnit: number
+  /** 페이스 눈금 배율 — 화면 페이스로 1m가 물 위로 몇 m인지. 같은 자면 1 */
+  paceScale: number
+  /** 기기의 페이스가 거리와 다른 자인지 (배율이 1이 아니다) */
+  paceScaled: boolean
   /** 현재 구간 이름 + 남은 시간 */
   step: StepInfo
   /** 다음 구간. 없으면 null */
@@ -229,7 +257,7 @@ export interface Metrics {
   ghostGap: number | null
   /** 마지막으로 속도를 새로 얻은 출처 */
   speedSource: SpeedSource
-  /** 기기 페이스·파워가 거리와 계속 어긋나 버리고 있는지 (단위가 틀린 펌웨어) */
+  /** 페이스 필드 없이 파워로 환산한 속도가 거리와 계속 어긋나 버리고 있는지 — 그때는 거리로 잰 속도를 쓴다 */
   paceDistrusted: boolean
   /** 플레이 모드 */
   mode: GameModeId
@@ -339,7 +367,22 @@ export class Session {
   private edgeSpeed: number | null = null
   /** 스트로크 필드가 없는 기기에서 거리 계단을 스트로크로 센 수 */
   private syntheticStrokes = 0
+  /** 파워로 환산한 속도를 버렸는지 (페이스 필드가 없는 기기) */
   private paceDistrusted = false
+  /** 기기의 페이스가 거리와 다른 자인지 — 화면 페이스는 그대로 두고 배율만 잰다 */
+  private scaled = false
+  /** 지금 배율 K (scaled일 때만 쓴다) */
+  private scaleValue = 1
+  /** 배율의 출발값과 그 무게 (화면 페이스로 저은 m) — 앞선 기록에서 물려받았거나 판정 순간에 잰 값 */
+  private scaleSeed: { k: number; weight: number } | null = null
+  /** 눈금 지킴을 이번 세션에서 이미 봤는지 */
+  private scaleGuarded = false
+  /** 이번 샘플의 속도가 어디서 왔는지 */
+  private reportedKind: 'pace' | 'power' | null = null
+  /** 출발할 때의 스트로크 위상 횟수 — 스트로크 수를 안 보내는 기기의 기준 */
+  private startCycles = 0
+  /** 출발 뒤 화면 속도에 배율을 곱해 적분한 거리 (m) — 상어·라이벌이 쫓는 물 위의 거리. 같은 자면 speedDistance와 같다 */
+  private chaseDistance = 0
   private speedSource: SpeedSource = 'none'
   /** 로잉머신과 별개로 연결한 심박 센서의 마지막 값. 기기 FTMS 심박보다 우선한다. */
   private externalHeartRate: { bpm: number; at: number } | null = null
@@ -394,6 +437,9 @@ export class Session {
     // 출발선에서 곧바로 목표 속도. 대기(armed) 중에는 update()가 거리를 쌓지 않으니 미리 둬도 된다.
     this.paceSpeed = this.paceTarget()
     this.speedDistance = 0
+    this.chaseDistance = 0
+    this.scaleGuarded = false
+    this.startCycles = this.stroke.cycles
     this.lead = 0
     this.leadBanked = 0
     this.nextFollowAt = 0
@@ -447,7 +493,9 @@ export class Session {
         end = row
       }
     }
-    const rowing = speeds.filter(v => v >= PACE_SYNC_MIN_SPEED).sort((a, b) => a - b)
+    // 젓고 있었는지는 물 위의 속도로 본다 — 페이스를 8:00으로 보내는 콘솔의 화면 속도는 1 m/s 남짓이다
+    const k = this.paceScale
+    const rowing = speeds.filter(v => v * k >= PACE_SYNC_MIN_SPEED).sort((a, b) => a - b)
     if (speeds.length < 2 || rowing.length < Math.max(2, Math.ceil(speeds.length * PACE_SYNC_ROWING_SHARE))) return null
     const mid = rowing.length >> 1
     const speed = rowing.length % 2 ? rowing[mid]! : (rowing[mid - 1]! + rowing[mid]!) / 2
@@ -484,7 +532,7 @@ export class Session {
     if (!last) return null
     const from = this.track.find(r => r.t >= last.t - PACE_SYNC_BUCKET_SEC)
     if (!from || last.t - from.t < PACE_SYNC_BUCKET_SEC) return null
-    if ((last.sd - from.sd) / (last.t - from.t) < PACE_SYNC_MIN_SPEED) return null
+    if (((last.sd - from.sd) / (last.t - from.t)) * this.paceScale < PACE_SYNC_MIN_SPEED) return null
     const gap = this.lead
     this.placeAlongside(true)
     return { base: this.baseSplit, split: null, kind: 'follow', gap }
@@ -504,8 +552,82 @@ export class Session {
   projectedTotal(): number {
     const left = Math.max(0, this.durationSec - this.elapsed)
     if (left <= 0) return this.paceDistance
-    const mean = meanIntensityBetween(this.course.profile, this.elapsed, this.durationSec)
-    return this.paceDistance + splitToSpeed(this.baseSplit) * mean * left
+    return this.paceDistance + this.paceAhead(left)
+  }
+
+  /** 페이스 보트가 지금부터 seconds초 동안 물 위를 갈 거리 (m) — 구간 강도와 페이스 눈금 배율이 들어 있다 */
+  paceAhead(seconds: number): number {
+    if (!(seconds > 0)) return 0
+    const mean = meanIntensityBetween(this.course.profile, this.elapsed, this.elapsed + seconds)
+    return this.paceScale * splitToSpeed(this.baseSplit) * mean * seconds
+  }
+
+  /**
+   * 페이스 눈금 배율 K — 화면 페이스로 1m 간 것이 물 위(기기 거리)로 몇 m인지.
+   * 페이스와 거리가 같은 자인 기기는 1. 다른 자인 기기에서는 출발 뒤의 (기기 거리 ÷ 화면 속도 적분)을 쓴다.
+   */
+  get paceScale(): number { return this.scaled ? this.scaleValue : 1 }
+
+  /** 기준 스플릿을 물 위의 페이스로 옮긴 값 (초/500m) — 페이스 보트의 노 젓는 박자처럼 '보이는 빠르기'에 쓴다 */
+  get worldBaseSplit(): number { return this.baseSplit / this.paceScale }
+
+  /** 상어·라이벌이 쫓는 내 거리 (m, 물 위) */
+  get chased(): number { return this.chaseDistance }
+
+  /**
+   * 같은 기기의 앞선 기록에서 읽은 배율을 물려받는다 — 안 물려주면 처음 6~10초 동안 결승선이 엉뚱한 곳에 있다.
+   * 같은 자(1.6배 안)면 물려받을 것이 없다.
+   */
+  presetPaceScale(k: number | null) {
+    this.paceMismatchMs = 0
+    this.paceAgreeMs = 0
+    if (k !== null && isScaled(k)) {
+      this.scaled = true
+      this.scaleValue = k
+      this.scaleSeed = { k, weight: SCALE_PRIOR_METERS }
+    } else {
+      this.scaled = false
+      this.scaleValue = 1
+      this.scaleSeed = null
+    }
+  }
+
+  /** 배율을 출발 뒤의 (기기 거리 ÷ 화면 속도 적분)으로 다시 잰다. 출발값은 그 무게만큼 섞인다 */
+  private refreshScale() {
+    if (!this.scaled) return
+    const travelled = this.boat.deviceTravelled
+    if (travelled === null) return
+    const seed = this.scaleSeed
+    const weight = seed?.weight ?? 0
+    const total = weight + this.speedDistance
+    if (!(total > 1)) return
+    const k = (weight * (seed?.k ?? 0) + travelled) / total
+    if (isFinite(k) && k > 0) this.scaleValue = Math.min(50, Math.max(0.02, k))
+  }
+
+  /**
+   * 눈금 지킴. 페이스 눈금이 거리와 다른 기기인데 목표가 내 화면 페이스와 PACE_MISMATCH_RATIO배 넘게 다르면
+   * (고정 티어의 2:15, 예전 기록에서 온 1:38) 지금 내 화면 페이스를 목표로 삼고 페이스 보트를 옆에 둔다.
+   * 급히 잰 값이라 자동 맞춤(autoPaceAt)을 걸어 1분 30초에 한 번 더 맞춘다. 세션에 한 번만 본다.
+   */
+  private guardScale() {
+    if (!this.scaled || this.scaleGuarded || this.elapsed < SCALE_GUARD_AFTER_SEC) return
+    const last = this.track[this.track.length - 1]
+    const from = last ? this.track.find(r => r.t >= last.t - SCALE_GUARD_WINDOW_SEC) : undefined
+    if (!last || !from || last.t - from.t < SCALE_GUARD_WINDOW_SEC - 1) return
+    const speed = (last.sd - from.sd) / (last.t - from.t)
+    // 쉬는 중이면 다음에 본다
+    if (speed * this.paceScale < PACE_SYNC_MIN_SPEED) return
+    this.scaleGuarded = true
+    const mine = 500 / speed
+    const target = this.baseSplit / this.intensity
+    const ratio = mine > target ? mine / target : target / mine
+    if (ratio <= PACE_MISMATCH_RATIO) return
+    const gap = this.lead
+    const base = this.setBaseSplit(mine * this.intensity)
+    this.placeAlongside(false)
+    this.autoPaceAt = Math.max(AUTO_PACE_AT_SEC, this.elapsed + AUTO_PACE_SKIP_SEC)
+    this.pendingPaceSync = { base, split: mine, kind: 'scale', gap }
   }
 
   /** 따로 연결한 심박 센서의 값. at은 샘플과 같은 performance.now() 기준 ms. */
@@ -603,10 +725,12 @@ export class Session {
   }
 
   /**
-   * 기기가 보고한 속도를 거리와 대조한다. 페이스를 0.1초 단위나 1km 기준으로 보내는 펌웨어는
-   * 모든 값이 범위 안에 들어 그럴듯해 보이지만 거리와는 몇 배씩 어긋난다. 그런 기기는
-   * 스플릿이 영영 '--:--'로 남거나 페이스 보트가 멀리 사라지므로, 어긋남이 충분히 오래 이어지면
-   * 페이스 대신 거리로 잰 속도를 쓴다. 다시 맞아 들어가면 같은 시간을 두고 되돌린다.
+   * 기기가 보고한 속도를 거리와 대조한다. 어긋남이 충분히 오래 이어지면:
+   *  - 페이스 필드를 보내는 기기 → 페이스는 **그대로 화면에 쓴다** (콘솔에 보이는 숫자다). 거리와 다른 자라는 것만 기억해서
+   *    (scaled) 배·페이스 보트·결승선을 물 위의 거리로 옮길 배율을 잰다. 예전엔 이때 페이스를 버리고 거리로 잰 값을 보였는데,
+   *    EXCIDER ER에서 화면이 콘솔과 딴 숫자(1:39 대 8:00)가 됐고, 세게 당겨도 화면 페이스가 안 움직였다.
+   *  - 페이스 필드 없이 파워만 보내는 기기 → 파워에서 환산한 속도는 기기의 숫자가 아니라 우리 계산이다. 버리고 거리로 잰다.
+   * 다시 맞아 들어가면 훨씬 까다로운 조건으로 되돌린다.
    */
   private checkPaceTrust(s: RowerSample, reported: number | null) {
     if (reported !== null) {
@@ -626,25 +750,36 @@ export class Session {
     const dt = this.lastPaceCheckAt === null ? 0 : s.at - this.lastPaceCheckAt
     this.lastPaceCheckAt = s.at
     const ratio = reported / windowed
-    if (!this.paceDistrusted) {
+    if (!this.paceDistrusted && !this.scaled) {
       if (ratio > PACE_MISMATCH_RATIO || ratio < 1 / PACE_MISMATCH_RATIO) {
         this.paceMismatchMs += dt
         if (this.paceMismatchMs >= PACE_DISTRUST_AFTER_MS) {
-          this.paceDistrusted = true
           this.paceAgreeMs = 0
-          this.rebaseLeadToDeviceDistance()
+          if (this.reportedKind === 'pace') {
+            this.scaled = true
+            this.scaleSeed = { k: windowed / reported, weight: SCALE_SEED_METERS }
+            this.scaleValue = windowed / reported
+            this.refreshScale()
+            // 배는 이제부터 거리로 잰 속도로 민다 — 관성 없이 바로 옮긴다
+            this.boat.onSample(null, this.boat.speed, windowed)
+          } else {
+            this.paceDistrusted = true
+            this.rebaseLeadToDeviceDistance()
+          }
         }
       } else {
         this.paceMismatchMs = 0
       }
       return
     }
-    // 이미 버린 페이스: 평활한 값이 거리와 10% 안에서 1분 동안 붙어 있어야 다시 믿는다. 한 번이라도 벗어나면 처음부터 다시 센다
+    // 이미 다른 자로 판정했다: 평활한 값이 거리와 10% 안에서 1분 동안 붙어 있어야 되돌린다. 한 번이라도 벗어나면 처음부터 다시 센다
     const smooth = (this.reportedSmooth ?? reported) / windowed
     if (smooth <= PACE_RETRUST_RATIO && smooth >= 1 / PACE_RETRUST_RATIO) {
       this.paceAgreeMs += dt
       if (this.paceAgreeMs >= PACE_RETRUST_AFTER_MS) {
         this.paceDistrusted = false
+        this.scaled = false
+        this.scaleSeed = null
         this.paceMismatchMs = 0
       }
     } else {
@@ -653,9 +788,9 @@ export class Session {
   }
 
   /**
-   * 기기 페이스를 버리기로 한 순간, 그때까지 화면 속도로 쌓은 리드를 기기 거리 기준으로 다시 맞춘다.
+   * 파워로 환산한 속도를 버리기로 한 순간, 그때까지 화면 속도로 쌓은 리드를 기기 거리 기준으로 다시 맞춘다.
    *
-   * 페이스가 틀린 기기는 판정이 나기까지(6~10초) 화면 속도가 엉터리다 — 출발 직후라면 거의 0이라
+   * 파워가 틀린 기기는 판정이 나기까지(6~10초) 화면 속도가 엉터리다 — 출발 직후라면 거의 0이라
    * 그 사이 페이스 보트가 20~30m 앞서 버리고, 그 손해가 세션 끝까지 남는다. 이런 기기는 거리가 믿을 값이므로
    * 지금까지의 리드를 (기기 거리 − 페이스 보트가 간 거리)로 바꿔 준다. 이후에는 거리로 잰 속도를 적분하므로 이어진다.
    */
@@ -665,6 +800,7 @@ export class Session {
     const travelled = this.boat.deviceTravelled ?? this.boat.distance
     const paceTravelled = this.speedDistance - this.lead
     this.speedDistance = travelled
+    this.chaseDistance = travelled
     this.lead = travelled - paceTravelled
     this.paceDistance = this.boat.distance - this.lead
     // 화면 속도도 거리로 잰 값으로 바로 옮긴다. 관성으로 천천히 올리면 그동안(τ·Δv ≈ 5m) 또 뒤처진다
@@ -716,10 +852,13 @@ export class Session {
     const v0 = this.paceDistrusted
       ? (this.windowSpeed ?? 0)
       : (this.sampleSpeed(s) ?? this.lastReportedSpeed ?? 0)
-    this.boat.onSample(s.totalDistance ?? null, v0)
+    // 다른 자인 기기는 물 위의 속도를 따로 준다 — 창이 아직 없으면 화면 속도에 배율을 곱한 값
+    const motion0 = this.scaled ? (this.windowSpeed ?? v0 * this.scaleValue) : undefined
+    this.boat.onSample(s.totalDistance ?? null, v0, motion0)
     // 페이스 보트는 출발선에서 곧바로 목표 속도다. 내 화면 속도도 0에서 관성으로 올리지 않고 첫 샘플 속도로 시작해야
     // 출발하자마자 τ·v ≈ 3m를 잃고 시작하지 않는다 (gap은 화면 속도의 적분이다).
-    this.boat.speed = v0
+    this.boat.snapSpeed(v0, motion0)
+    this.startCycles = this.stroke.cycles
     if (this.armStrokeCount !== null) this.startStrokeCount = this.armStrokeCount
   }
 
@@ -895,6 +1034,8 @@ export class Session {
     }
 
     const reported = this.sampleSpeed(s)
+    const paceValid = s.instantaneousPace !== undefined && s.instantaneousPace >= PACE_MIN && s.instantaneousPace <= PACE_MAX
+    this.reportedKind = reported === null ? null : paceValid ? 'pace' : 'power'
     this.checkPaceTrust(s, reported)
     if (
       this.stoppedForStagnation && reported !== null && this.lastReportedSpeed !== null
@@ -906,13 +1047,15 @@ export class Session {
     }
     let speed: number
     let explicitlyStopped = false
-    if (reported !== null && !this.paceDistrusted) {
-      // 기기 페이스를 그대로 쓴다 — 콘솔에 보이는 숫자와 같아야 "속도대로 가는데"가 성립한다
+    if (reported !== null && (paceValid || !this.paceDistrusted)) {
+      // 기기 페이스를 그대로 쓴다 — 콘솔에 보이는 숫자와 같아야 "속도대로 가는데"가 성립한다.
+      // 거리와 몇 배 어긋나도 그대로다: 그 어긋남은 배율(paceScale)이 받는다
       speed = reported
       this.zeroSince = null
-      this.speedSource = s.instantaneousPace !== undefined && s.instantaneousPace >= PACE_MIN && s.instantaneousPace <= PACE_MAX ? 'pace' : 'power'
+      this.speedSource = paceValid ? 'pace' : 'power'
     } else if (distanceSpeed !== null) {
-      speed = distanceSpeed
+      // 다른 자인 기기에서 페이스가 잠깐 빠지면, 거리로 잰 속도를 화면 페이스의 자로 옮겨 잇는다 — 안 그러면 8:00이던 숫자가 1:39로 튄다
+      speed = this.scaled ? distanceSpeed / this.scaleValue : distanceSpeed
       this.zeroSince = null
       this.speedSource = 'distance'
     } else if (this.reportsZero(s) && !strokeAdvanced && !distanceAdvanced) {
@@ -948,10 +1091,13 @@ export class Session {
       this.lastPower = s.instantaneousPower
     }
 
+    // 물 위의 속도: 다른 자인 기기는 거리로 잰 속도로 배를 민다. 이번 샘플에 거리가 안 바뀌었으면 가던 속도를 잇는다
+    const stopped = explicitlyStopped || this.stoppedForStagnation
+    const motion = this.scaled ? (stopped ? 0 : distanceSpeed ?? this.boat.worldSpeed) : undefined
     if (this.phase === 'armed') {
       if (this.startsRowing(s, reported)) {
         this.launch(s)
-        this.boat.onSample(s.totalDistance ?? null, speed)
+        this.boat.onSample(s.totalDistance ?? null, speed, motion)
       } else {
         // 대기 중엔 보트를 출발선에 붙들어 둔다 — 관성으로 도는 플라이휠 때문에 풍경이 흐르면 안 된다
         // 콘솔이 마지막 strokeRate를 붙들고 있어도 아바타가 혼자 계속 젓지 않게 함께 멈춘다.
@@ -960,15 +1106,16 @@ export class Session {
       }
     } else {
       // 출발 직후 첫 유효 속도는 관성 없이 바로 쓴다 — 0에서 올리면 τ·v ≈ 3~5m를 잃고 시작한다 (launch()와 같은 이유)
-      if (this.speedDistance === 0 && this.boat.speed === 0 && speed > 0) this.boat.speed = speed
-      this.boat.onSample(s.totalDistance ?? null, speed)
+      if (this.speedDistance === 0 && this.boat.speed === 0 && speed > 0) this.boat.snapSpeed(speed, motion)
+      this.boat.onSample(s.totalDistance ?? null, speed, motion)
     }
     // 한 번의 0 패킷만으로 기준 속도를 0으로 낮추면, 분할 알림에서 `power: 0` 뒤에
     // 붙들린 pace 패킷이 오는 것만으로도 새 가속으로 오판한다. 충분히 오래 0이 이어져
     // 실제 정지로 확정됐을 때만 0을 기준으로 삼는다.
     this.lastReportedSpeed = reported !== null ? reported : explicitlyStopped ? 0 : this.lastReportedSpeed
     if (s.strokeRate === undefined && s.strokeCount === undefined) {
-      this.feedStrokeFallback(s, speed, distanceChanged, strokeAdvanced || distanceAdvanced, explicitlyStopped || this.stoppedForStagnation)
+      // 레이트를 지어낼 때는 물 위의 속도로 본다 (화면 페이스가 8:00인 콘솔의 화면 속도는 1 m/s 남짓이다)
+      this.feedStrokeFallback(s, motion ?? speed, distanceChanged, strokeAdvanced || distanceAdvanced, stopped)
     }
   }
 
@@ -997,13 +1144,17 @@ export class Session {
     this.paceSpeed += (this.paceTarget() - this.paceSpeed) * (1 - Math.exp(-dt / PACE_INERTIA_SEC))
     // 차이는 화면 속도와 페이스 보트 속도의 차이를 적분한다 — 화면이 목표라고 하면 페이스 보트는 옆에 있다.
     // 페이스 보트의 절대 위치는 내 (기기) 거리에서 리드를 뺀 자리라 결승선·구간 경계와 같은 공간에 있다.
+    // 페이스 눈금이 거리와 다른 기기에서는 그 차이에 배율을 곱해 물 위의 m로 옮긴다 (같은 자면 1배)
     const v = this.boat.speed
     this.speedDistance += v * dt
-    this.lead += (v - this.paceSpeed) * dt
+    this.refreshScale()
+    const k = this.paceScale
+    this.chaseDistance += k * v * dt
+    this.lead += k * (v - this.paceSpeed) * dt
     this.paceDistance = this.boat.distance - this.lead
     // 상어·라이벌은 페이스 보트와 같은 목표 속도를 기준으로, 내 화면 속도 적분 거리를 쫓는다 — 구간 강도가 그대로 먹는다
-    if (this.shark) this.modeEvents.push(...this.shark.update(dt, this.elapsed, this.paceTarget(), this.speedDistance))
-    if (this.rival) this.modeEvents.push(...this.rival.update(dt, this.elapsed, this.paceTarget(), this.speedDistance))
+    if (this.shark) this.modeEvents.push(...this.shark.update(dt, this.elapsed, k * this.paceTarget(), this.chaseDistance))
+    if (this.rival) this.modeEvents.push(...this.rival.update(dt, this.elapsed, k * this.paceTarget(), this.chaseDistance))
 
     const sec = Math.floor(this.elapsed)
     if (sec !== this.lastTrackAt) {
@@ -1014,6 +1165,8 @@ export class Session {
         gap: m.gap, hr: m.heartRate ?? 0,
       })
     }
+
+    this.guardScale()
 
     // 자동 맞춤: 출발 직후를 건너뛴 내 페이스로 기준을 잡는다. 그때 젓고 있지 않았으면 조금 뒤 다시 본다
     if (this.autoPaceAt !== null && this.elapsed >= this.autoPaceAt) {
@@ -1079,18 +1232,19 @@ export class Session {
     const first = inRange[0]!, lastRow = inRange[inRange.length - 1]!
     const seconds = lastRow.t - first.t
     // 화면 속도 적분 거리 — 피드백의 '최근 5분 스플릿'이 화면 페이스·페이스 보트 차이와 같은 기준이어야 한다
-    const distance = lastRow.sd - first.sd
-    if (seconds <= 0 || distance <= 0) return null
+    const paced = lastRow.sd - first.sd
+    if (seconds <= 0 || paced <= 0) return null
 
     const mean = (f: (x: typeof first) => number) =>
       inRange.reduce((a, x) => a + f(x), 0) / inRange.length
 
     return {
-      split: (seconds / distance) * 500,
+      split: (seconds / paced) * 500,
       targetSplit: this.baseSplit / meanIntensityBetween(this.course.profile, from, to),
       spm: mean(x => x.spm),
       power: mean(x => x.power),
-      distance,
+      // '최근 N m를 저었어요'는 물 위의 거리다
+      distance: paced * this.paceScale,
       seconds,
     }
   }
@@ -1098,7 +1252,9 @@ export class Session {
   metrics(): Metrics {
     const d = this.boat.distance
     const split = speedToSplit(this.boat.speed)
-    const avgSplit = this.elapsed > 0 && d > 0 ? (this.elapsed / d) * 500 : Infinity
+    // 평균도 화면 페이스의 평균이다 — 거리로 내면 페이스 눈금이 다른 기기에서 화면(8:00)과 딴 숫자(1:38)가 된다
+    const avgSplit = this.elapsed > 0 && this.speedDistance > 0 ? (this.elapsed / this.speedDistance) * 500 : Infinity
+    const k = this.paceScale
     const sc = this.lastSample?.strokeCount
     const intensity = this.intensity
     const ghostDistance = this.ghost ? this.ghost.distanceAt(this.elapsed) : null
@@ -1107,31 +1263,35 @@ export class Session {
     return {
       distance: d,
       speed: this.boat.speed,
+      worldSpeed: this.boat.worldSpeed,
       elapsed: this.elapsed,
       remaining: Math.max(0, this.durationSec - this.elapsed),
       split,
       avgSplit,
       spm: this.stroke.spm,
       power: this.lastPower,
-      strokeCount: sc !== undefined && this.startStrokeCount !== null ? sc - this.startStrokeCount : 0,
+      // 스트로크 수를 안 보내는 기기는 노 젓는 위상이 캐치를 지난 횟수로 센다 (예전엔 0으로 남았다)
+      strokeCount: sc !== undefined && this.startStrokeCount !== null
+        ? sc - this.startStrokeCount
+        : this.fieldCounts.strokeCount === 0 && this.phase !== 'idle' && this.phase !== 'armed' ? Math.max(0, this.stroke.cycles - this.startCycles) : 0,
       heartRate: this.heartRate(),
       calories: this.lastSample?.totalEnergy,
       gap: d - this.paceDistance,
       gapTotal: this.leadBanked + (d - this.paceDistance),
       paceFollows: this.followPace,
-      paceSpeed: this.paceSpeed,
+      paceSpeed: k * this.paceSpeed,
       progress: Math.min(1, this.elapsed / this.durationSec),
       targetSplit: this.baseSplit / intensity,
+      baseSplit: this.baseSplit,
+      paceUnit: paceUnit(this.baseSplit),
+      paceScale: k,
+      paceScaled: this.scaled,
       step,
       nextStep,
       nextTargetSplit: nextStep ? this.baseSplit / nextStep.intensity : null,
       boundaryAlong: step.remaining === null || nextStep === null
         ? null
-        : this.paceDistance
-          + splitToSpeed(this.baseSplit)
-            * meanIntensityBetween(this.course.profile, this.elapsed, this.elapsed + step.remaining)
-            * step.remaining
-          - d,
+        : this.paceDistance + this.paceAhead(step.remaining) - d,
       intensity,
       stalled: this.stallReason !== null,
       stallReason: this.stallReason,
@@ -1140,8 +1300,8 @@ export class Session {
       speedSource: this.speedSource,
       paceDistrusted: this.paceDistrusted,
       mode: this.mode,
-      shark: this.shark ? this.shark.view(this.speedDistance) : null,
-      rival: this.rival ? this.rival.view(this.speedDistance) : null,
+      shark: this.shark ? this.shark.view(this.chaseDistance) : null,
+      rival: this.rival ? this.rival.view(this.chaseDistance) : null,
     }
   }
 

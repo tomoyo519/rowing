@@ -100,10 +100,11 @@ export class PowerZoneTracker {
 
   /**
    * @param elapsed     세션 시계 (초)
-   * @param distance    내 거리 (m)
+   * @param distance    화면 페이스로 간 거리 (m, Session.speedDistance) — 구간 평균이 화면의 스플릿과 같은 자여야 한다
    * @param targetSplit 지금 코스가 요구하는 스플릿 (초/500m)
+   * @param unit        초 단위 문턱의 눈금 (paceUnit) — 목표가 느린 기기에서는 '3초 빠르게'가 그만큼 넓어진다
    */
-  update(elapsed: number, distance: number, targetSplit: number): ZoneEvent[] {
+  update(elapsed: number, distance: number, targetSplit: number, unit = 1): ZoneEvent[] {
     const events: ZoneEvent[] = []
     const dt = this.lastElapsed === null ? 0 : Math.max(0, elapsed - this.lastElapsed)
     this.lastElapsed = elapsed
@@ -117,7 +118,7 @@ export class PowerZoneTracker {
         const avgSplit = meters > 0 ? (seconds / meters) * 500 : Infinity
         const target = this.paceMeters > 0 ? (seconds / this.paceMeters) * 500 : targetSplit
         const deltaSec = avgSplit - target
-        const success = isFinite(avgSplit) && deltaSec <= -ZONE_SUCCESS_MARGIN
+        const success = isFinite(avgSplit) && deltaSec <= -ZONE_SUCCESS_MARGIN * unit
         this.attempted++
         if (success) this.successes++
         this.active = null
@@ -139,7 +140,7 @@ export class PowerZoneTracker {
       if (elapsed >= zone.end) {
         this.next = zone.index + 1
         this.warned = false
-        return this.update(elapsed, distance, targetSplit)
+        return this.update(elapsed, distance, targetSplit, unit)
       }
       this.active = zone
       this.startElapsed = elapsed

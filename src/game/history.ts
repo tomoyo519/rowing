@@ -6,6 +6,7 @@
  */
 
 import type { GameModeId } from './modes'
+import { SPLIT_DISPLAY_MAX } from './physics'
 
 const KEY = 'makeRowing.history.v1'
 const MAX = 200
@@ -27,6 +28,10 @@ export interface SessionRecord {
   /** 실제 기록 */
   elapsed: number
   distance: number
+  /**
+   * 화면에 적힌 평균 스플릿 (초/500m). 2026-12-29부터는 화면 페이스(기기가 보낸 페이스)의 평균이고, 그 전 기록은 거리로 낸 값이다.
+   * 페이스와 거리를 다른 자로 재는 기기(EXCIDER ER)에서는 둘이 몇 배 다르다 — 견줄 때는 paceScale.recordScale로 같은 자끼리만.
+   */
   avgSplit: number
   avgSpm: number
   avgPower: number
@@ -53,6 +58,8 @@ export interface SessionRecord {
    * 맞춤 페이스(personalPace.ts)는 이 값을 쓴다. 없으면 이 값이 생기기 전 기록
    */
   paceSplit?: number
+  /** 탄 기기의 이름 (Bluetooth 이름 또는 시뮬레이터). 다음에 같은 기기로 탈 때 페이스 눈금 배율을 물려준다 */
+  device?: string
   /**
    * 코스를 완주한 뒤 이어서 더 탄 만큼 ("10분 더"). 위의 distance·elapsed·avgSplit·curve는 코스 완주 시점의 값 그대로라
    * 개인 최고·고스트 비교가 연장과 섞이지 않는다.
@@ -200,7 +207,7 @@ export function thinCurve(
       bucketStart = Math.floor(row.t / everySec) * everySec
       bucket = []
     }
-    if (isFinite(row.split) && row.split > 0 && row.split < 600) bucket.push(row.split)
+    if (isFinite(row.split) && row.split > 0 && row.split <= SPLIT_DISPLAY_MAX) bucket.push(row.split)
   }
   if (bucket.length) out.push({ t: bucketStart, split: round1(median(bucket)) })
   return out

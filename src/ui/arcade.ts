@@ -6,8 +6,7 @@ import { createPowerZones, PowerZoneTracker, type ZoneEvent } from '../game/powe
 import { createCheckpoints, CheckpointTracker, type CheckpointPass } from '../game/checkpoints'
 import { SwanCrossing, type SwanEvent } from '../game/wildlife'
 import { WeatherBonusTracker } from '../game/weatherBonus'
-import { profileSections, meanIntensityBetween } from '../game/profile'
-import { splitToSpeed } from '../game/physics'
+import { profileSections } from '../game/profile'
 import { Cox, type CoxEvent } from '../game/cox'
 import { HrZoneGauge, loadMaxHr, targetZoneForTier, type HrEvent } from '../game/hrZone'
 import { addCoins, CoinLedger, COIN_RULES, loadWallet, saveWallet, touchDay, type LedgerEntry } from '../game/wallet'
@@ -78,6 +77,8 @@ export class Arcade {
   private multLabel: string | null = null
   private lastPhase = 0
   private stoppedFor = 0
+  /** 초 단위 문턱의 눈금 (paceUnit) — 알림 문구에 쓴다 */
+  private unit = 1
   private lastStepLabel: string | null = null
   private lastFeedbackDue = 0
   private readonly feedbackPeriod = feedbackPeriod()
@@ -156,7 +157,10 @@ export class Arcade {
 
     // ── 스트로크 완료 → 콤보 ──
     const phase = session.stroke.phase
-    if (running && phase < this.lastPhase - 0.5) this.onStroke(m.split - m.targetSplit)
+    // 콤보·콕스의 문턱(±2초, −6초)은 2:15 근처의 초다 — 목표가 느린 기기에서는 차이를 눈금으로 나눠 같은 문턱에 댄다
+    const unit = m.paceUnit
+    this.unit = unit
+    if (running && phase < this.lastPhase - 0.5) this.onStroke((m.split - m.targetSplit) / unit)
     this.lastPhase = phase
     if (running && m.spm < 8) {
       this.stoppedFor += dt
@@ -170,14 +174,15 @@ export class Arcade {
     }
 
     // ── 파워 구간 ──
-    if (running) for (const e of this.zones.update(elapsed, m.distance, m.targetSplit)) this.onEvent(e)
-    const zv = this.zones.view(elapsed, m.distance, m.targetSplit)
-    this.hud.setZone(zv)
+    // 구간 평균은 화면 페이스로 낸다 (기기 거리로 내면 페이스 눈금이 다른 기기에서 늘 성공한다)
+    if (running) for (const e of this.zones.update(elapsed, session.speedDistance, m.targetSplit, unit)) this.onEvent(e)
+    const zv = this.zones.view(elapsed, session.speedDistance, m.targetSplit)
+    this.hud.setZone(zv, unit)
 
     // ── 백조 떼 (파워 구간과 겹치지 않게) ──
     const nextZoneIn = this.zones.nextStartsIn(elapsed)
     const blocked = zv !== null || (nextZoneIn !== null && nextZoneIn < 25)
-    if (running) for (const e of this.swans.update(elapsed, m.distance, m.speed, blocked)) this.onEvent(e)
+    if (running) for (const e of this.swans.update(elapsed, m.distance, m.worldSpeed, blocked)) this.onEvent(e)
     const sv = this.swans.view(elapsed, m.distance)
     this.hud.setSwans(sv)
 
@@ -200,15 +205,13 @@ export class Arcade {
     if (zv) {
       const at = zv.state === 'soon' ? zv.zone.start : zv.zone.end
       const paceDistance = m.distance - m.gap
-      const left = Math.max(0, at - elapsed)
-      const mean = meanIntensityBetween(session.course.profile, elapsed, at)
-      zoneAlong = paceDistance + splitToSpeed(session.baseSplit) * mean * left - m.distance
+      zoneAlong = paceDistance + session.paceAhead(Math.max(0, at - elapsed)) - m.distance
     }
     this.raceHud.setMarkers({ zoneAlong, zoneActive: zv?.state === 'active', swanAlong: sv ? sv.along : null })
 
     // ── 콕스 ──
     const line = this.cox.tick({
-      elapsed, remaining: m.remaining, delta: m.split - m.targetSplit, spm: m.spm, running,
+      elapsed, remaining: m.remaining, delta: (m.split - m.targetSplit) / unit, spm: m.spm, running,
       nextStepIn: m.nextStep?.startsIn ?? null, nextLabel: m.nextStep?.label ?? null,
       nextHarder: m.nextStep ? m.nextStep.intensity > m.intensity + 0.02 : false,
     })
@@ -249,7 +252,7 @@ export class Arcade {
         this.hud.toast('콤보 끊김', `${e.count}에서 멈췄어요 · 다시 쌓아요`, 'warn')
         break
       case 'zone-soon':
-        this.hud.toast('10초 뒤 파워 구간', '30초 동안 목표보다 3초 빠르게', 'warn')
+        this.hud.toast('10초 뒤 파워 구간', `30초 동안 목표보다 ${3 * this.unit}초 빠르게`, 'warn')
         break
       case 'zone-start':
         this.voice.zoneStart()

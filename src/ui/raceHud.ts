@@ -7,7 +7,8 @@ import { gameModeById, RIVAL_PASS_MARGIN, SHARK_BITE_REACH, type GameModeId } fr
 import {
   paceGaugeBar, paceGaugeLabels, paceGaugeState, paceGaugeTicks, paceGaugeTolerance, type PaceGaugeState,
 } from '../game/paceGauge'
-import { formatClock, formatSplitShort } from '../game/physics'
+import { formatClock, formatSplitShort, SPLIT_DISPLAY_MAX } from '../game/physics'
+import { secondsText } from '../game/paceScale'
 import { profileStripSvg, type StripMarker } from './charts'
 
 /**
@@ -72,6 +73,8 @@ export class RaceHud {
   private dispPow = 0
   private splitText = '--:--'
   private lastGaugeState: PaceGaugeState | null = null
+  /** 게이지 글자를 만든 눈금 배율 — 목표가 느린 기기에서 2·4·8 (paceUnit) */
+  private gaugeUnit = 1
   private lastStepLabel: string | null = null
   private stepTotal = 0
   private lastMiniMapAt = -1
@@ -104,20 +107,37 @@ export class RaceHud {
     }
     track.prepend(fragment)
     const scale = $('pg-scale')
-    scale.textContent = ''
-    for (const label of paceGaugeLabels()) {
-      const span = document.createElement('span')
-      span.className = label.place
-      span.textContent = label.text
-      if (label.place === 'mid' || label.place === 'center') span.style.left = `${label.pct.toFixed(2)}%`
-      scale.append(span)
-    }
+    this.fillGaugeLabels()
     const tol = paceGaugeTolerance()
     const gauge = $('pace-gauge')
     gauge.style.setProperty('--pg-tl', `${tol.left.toFixed(2)}%`)
     gauge.style.setProperty('--pg-tr', `${tol.right.toFixed(2)}%`)
     // 막대 길이는 화면 크기뿐 아니라 왼쪽 숫자의 자릿수로도 바뀐다. 바뀔 때마다 글자가 들어가는지 다시 본다.
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.fitGaugeLabels()).observe(scale)
+  }
+
+  /** 눈금 아래 글자 — 목표가 느린 기기에서는 같은 자리에 2·4·8배의 값을 적는다 ('2분 느림' → '8분 느림') */
+  private fillGaugeLabels() {
+    const scale = $('pg-scale')
+    scale.textContent = ''
+    for (const label of paceGaugeLabels(this.gaugeUnit)) {
+      const span = document.createElement('span')
+      span.className = label.place
+      span.textContent = label.text
+      if (label.place === 'mid' || label.place === 'center') span.style.left = `${label.pct.toFixed(2)}%`
+      scale.append(span)
+    }
+  }
+
+  /** 목표가 눈금 경계를 넘으면 글자와 조절 단추의 설명을 새 눈금으로 바꾼다 */
+  private setGaugeUnit(unit: number) {
+    if (unit === this.gaugeUnit) return
+    this.gaugeUnit = unit
+    this.fillGaugeLabels()
+    this.fitGaugeLabels()
+    const step = secondsText(5 * unit)
+    $('pg-slower').setAttribute('aria-label', `목표 페이스 ${step} 느리게`)
+    $('pg-faster').setAttribute('aria-label', `목표 페이스 ${step} 빠르게`)
   }
 
   /**
@@ -301,7 +321,9 @@ export class RaceHud {
     // ── 현재 페이스 (표시용 평활) ─────────────────────────
     // 속도로 평활한 뒤 스플릿으로 바꾼다. 스플릿(초/500m)을 직접 평균하면 스트로크 안의 빠른·느린 순간이
     // 느린 쪽으로 치우쳐서(조화평균) 화면은 목표대로인데 실제로는 더 빨라 페이스 보트가 뒤로 처진다.
-    const live = isFinite(m.split) && m.split > 0 && m.split < 600
+    // 멈출 때 스쳐 가는 12:40 같은 숫자는 보이지 않는다. 목표가 느린 기기(8:00)에서는 10:00이 평소 값이라 그만큼 뒤에서 끊는다
+    const unit = m.paceUnit
+    const live = isFinite(m.split) && m.split > 0 && m.split < Math.min(SPLIT_DISPLAY_MAX, 600 * unit)
     this.dispSpeed = live ? (this.dispSpeed > 0 ? ema(this.dispSpeed, m.speed, dt, 0.8) : m.speed) : 0
     this.dispSplit = this.dispSpeed > 0 ? 500 / this.dispSpeed : Infinity
     const candidate = formatSplitShort(this.dispSplit)
@@ -326,9 +348,10 @@ export class RaceHud {
     this.setText('s-spm', String(Math.round(m.spm)))
 
     // ── 목표 게이지 ───────────────────────────────────────
-    const g = paceGaugeState(this.dispSplit, m.targetSplit)
+    this.setGaugeUnit(unit)
+    const g = paceGaugeState(this.dispSplit, m.targetSplit, unit)
     const gauge = $('pace-gauge')
-    const bar = paceGaugeBar(g.delta)
+    const bar = paceGaugeBar(g.delta, unit)
     gauge.style.setProperty('--pg-l', `${bar.left.toFixed(2)}%`)
     gauge.style.setProperty('--pg-r', `${bar.right.toFixed(2)}%`)
     if (g.state !== this.lastGaugeState) {
@@ -355,14 +378,14 @@ export class RaceHud {
     const idleMain = m.shark ? '상어보다 빨리 저으세요' : m.rival ? '라이벌을 따라잡으세요' : '페이스 보트를 따라가세요'
     this.setText('pg-msg-main', g.state === 'idle'
       ? (running ? '노를 저어 목표 선까지 끌어올리세요' : idleMain)
-      : g.state === 'behind' ? (g.delta > 60 ? '목표까지 한참 남음 · 더 세게 당기세요' : '더 세게 당기세요')
+      : g.state === 'behind' ? (g.delta > 60 * unit ? '목표까지 한참 남음 · 더 세게 당기세요' : '더 세게 당기세요')
         : g.state === 'ok' ? '목표 페이스 유지 중' : '여유 있음 · 이대로')
     this.setText('pg-msg-sub', running ? boat : '')
     // 큰 숫자 옆 상태 칩: 점(색) + 글자 — 색만으로 뜻을 나르지 않는다
     const off = this.dispSplit - m.targetSplit
-    const tone = idle ? '' : off < -1.5 ? 'fast' : off > 1.5 ? 'slow' : ''
+    const tone = idle ? '' : off < -1.5 * unit ? 'fast' : off > 1.5 * unit ? 'slow' : ''
     this.setClass('dial-state', `dial-state ${tone}`)
-    this.setText('dial-state', idle ? '' : tone === 'fast' ? `${Math.round(-off)}초 빠름` : tone === 'slow' ? `${Math.round(off)}초 느림` : '목표 페이스')
+    this.setText('dial-state', idle ? '' : tone === 'fast' ? `${secondsText(-off)} 빠름` : tone === 'slow' ? `${secondsText(off)} 느림` : '목표 페이스')
 
     // ── 구간 카드 ─────────────────────────────────────────
     const bucket = (v: number) => v < 0.97 ? 'easy' : v > 1.03 ? 'hard' : ''

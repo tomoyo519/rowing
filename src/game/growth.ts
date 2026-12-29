@@ -1,6 +1,7 @@
 import { totalDistance, type SessionRecord } from './history'
 import { addDays, dateKeyOf } from './journal'
-import { PERSONAL_PACE_MIN_SECONDS, PERSONAL_PACE_SESSIONS, PERSONAL_PACE_SPLIT_MAX, PERSONAL_PACE_SPLIT_MIN } from './personalPace'
+import { isRealPace, PERSONAL_PACE_MIN_SECONDS, PERSONAL_PACE_SESSIONS, PERSONAL_PACE_SPLIT_MAX, PERSONAL_PACE_SPLIT_MIN } from './personalPace'
+import { recordScale, sameScale } from './paceScale'
 import { weekStart } from './progress'
 
 /**
@@ -8,7 +9,9 @@ import { weekStart } from './progress'
  *
  * 하루 기록은 컨디션에 흔들리므로 한 번과 한 번을 견주지 않고 몇 번의 평균끼리 견준다.
  * '지금의 나'는 맞춤 페이스(personalPace.ts)와 같은 기준이다: 5분 이상 탔고 페이스로 볼 수 있는(1:00~5:00/500m) 최근 세 번의 평균.
- * 값은 화면에 적히는 평균 스플릿(avgSplit, 거리로 낸 값)이다 — 아래 목록의 숫자와 같은 숫자를 평균 낸다.
+ * 값은 화면에 적히는 평균 스플릿(avgSplit)이다 — 아래 목록의 숫자와 같은 숫자를 평균 낸다.
+ * 페이스는 눈금이 같은 기록끼리만 견준다 (paceScale.ts): 가장 최근 기록과 배율이 다른 기록(화면 페이스를 거리로 내던 예전 기록 등)은
+ * 페이스 비교에서만 빠지고 거리·파워 비교에는 그대로 들어간다.
  * 코스마다 강도가 달라 '전체'는 대략의 흐름이고, 코스를 고르면 같은 코스 완주끼리 같은 자로 잰다.
  *
  * 순수 함수다 (DOM·저장소 없음). 화면은 ui/growthPanel.ts.
@@ -35,14 +38,22 @@ export interface Metric {
   digits: number
   /** 이보다 작은 차이는 '비슷'으로 본다 — 적었을 때의 한 눈금 (페이스는 비교 칩과 같은 0.5초) */
   epsilon: number
-  value(r: SessionRecord): number | null
+  /** @param scale 견주는 기록들의 기준 배율 (comparableScale). 페이스만 쓴다 */
+  value(r: SessionRecord, scale?: number): number | null
 }
 
 const positive = (v: number): number | null => (typeof v === 'number' && isFinite(v) && v > 0 ? v : null)
-const paceOf = (v: number): number | null => (positive(v) !== null && v >= SPLIT_RANGE[0] && v <= SPLIT_RANGE[1] ? v : null)
+const paceOf = (r: SessionRecord, scale?: number): number | null =>
+  positive(r.avgSplit) !== null && isRealPace(r) && (scale === undefined || sameScale(recordScale(r), scale)) ? r.avgSplit : null
+
+/** 견줄 기록들의 기준 배율 — 가장 최근 기록의 것. 기록이 없으면 1 */
+export function comparableScale(rows: readonly SessionRecord[]): number {
+  const last = rows[rows.length - 1]
+  return last ? recordScale(last) : 1
+}
 
 export const METRICS: readonly Metric[] = [
-  { id: 'pace', label: '페이스', unit: '/500m', lowerIsBetter: true, digits: 1, epsilon: 0.5, value: r => paceOf(r.avgSplit) },
+  { id: 'pace', label: '페이스', unit: '/500m', lowerIsBetter: true, digits: 1, epsilon: 0.5, value: paceOf },
   { id: 'power', label: '평균 파워', unit: 'W', lowerIsBetter: false, digits: 0, epsilon: 1, value: r => positive(r.avgPower) },
   { id: 'stroke', label: '스트로크당 거리', unit: 'm', lowerIsBetter: false, digits: 1, epsilon: 0.1, value: r => positive(r.distance / r.strokeCount) },
   { id: 'distance', label: '세션당 거리', unit: 'km', lowerIsBetter: false, digits: 2, epsilon: 0.01, value: r => positive(totalDistance(r) / 1000) },
@@ -117,6 +128,8 @@ export interface Comparison {
   /** 평균을 낸 기록들 (이른 순). 두 묶음은 겹치지 않는다 */
   past: SessionRecord[]
   now: SessionRecord[]
+  /** 페이스를 견준 눈금의 배율 — 그 페이스로 갈 물 위의 거리를 낼 때 곱한다 (같은 자면 1) */
+  scale: number
   changes: MetricChange[]
 }
 
@@ -127,9 +140,9 @@ export function recentStart(today: string): string {
 
 const roundTo = (v: number, digits: number) => Math.round(v * 10 ** digits) / 10 ** digits
 
-function mean(rs: readonly SessionRecord[], m: Metric): number | null {
-  // 값이 없는 기록(파워를 안 보내는 기기 등)은 빼고 평균 낸다
-  const vs = rs.map(r => m.value(r)).filter((v): v is number => v !== null)
+function mean(rs: readonly SessionRecord[], m: Metric, scale: number): number | null {
+  // 값이 없는 기록(파워를 안 보내는 기기, 페이스 눈금이 다른 기록 등)은 빼고 평균 낸다
+  const vs = rs.map(r => m.value(r, scale)).filter((v): v is number => v !== null)
   return vs.length ? roundTo(vs.reduce((a, b) => a + b, 0) / vs.length, m.digits) : null
 }
 
@@ -156,14 +169,15 @@ export function compare(rows: readonly SessionRecord[], basis: Basis, today: str
     past = older.slice(-k)
     now = newer.slice(-k)
   }
+  const scale = comparableScale(rows)
   const changes: MetricChange[] = []
   for (const m of METRICS) {
-    const a = mean(past, m), b = mean(now, m)
+    const a = mean(past, m, scale), b = mean(now, m, scale)
     if (a === null || b === null) continue
     const gain = roundTo(m.lowerIsBetter ? a - b : b - a, m.digits)
     changes.push({ id: m.id, past: a, now: b, gain, state: gain >= m.epsilon ? 'better' : gain <= -m.epsilon ? 'lower' : 'same' })
   }
-  return { basis, past, now, changes }
+  return { basis, past, now, scale, changes }
 }
 
 /** 이 페이스(초/500m)로 seconds초를 타면 가는 거리 (m) */
@@ -189,7 +203,8 @@ export interface GrowthPoint {
 
 export function growthSeries(rows: readonly SessionRecord[], id: MetricId, cmp: Comparison | null = null): GrowthPoint[] {
   const m = metricOf(id)
-  const vs = rows.flatMap(r => { const v = m.value(r); return v === null ? [] : [{ r, v }] })
+  const scale = comparableScale(rows)
+  const vs = rows.flatMap(r => { const v = m.value(r, scale); return v === null ? [] : [{ r, v }] })
   if (!vs.length) return []
   const all = vs.map(x => x.v)
   const bestAt = all.lastIndexOf(m.lowerIsBetter ? Math.min(...all) : Math.max(...all))

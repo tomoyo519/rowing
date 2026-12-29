@@ -10,7 +10,6 @@ import { initialQuality, QUALITY_PRESETS, QualityGovernor, type QualitySettings,
 import { applyAnisotropy } from './textures'
 import { Rig, COLORS_PLAYER, COLORS_PACE, COLORS_RIVALS, type RigBody, type RigColors } from './rig'
 import { Shark } from './shark'
-import { projectedDistance } from '../game/courses'
 import { splitToSpeed } from '../game/physics'
 import { StrokeEngine } from '../game/stroke'
 import {
@@ -282,7 +281,8 @@ export class View {
     const initial = initialQuality()
     this.governor = new QualityGovernor(initial.tier, initial.locked, tier => this.applyQuality(QUALITY_PRESETS[tier]))
     this.quality = this.governor.settings
-    this.total = projectedDistance(session.course, session.baseSplit)
+    // 물 위의 거리다 — 페이스 눈금이 거리와 다른 기기에서는 배율이 곱해져 있다 (Session.paceScale)
+    this.total = session.projectedTotal()
     this.path = createCoursePath(session.course.id)
 
     this.player = new Rig(playerColors, 1, 0, body)
@@ -528,7 +528,7 @@ export class View {
     const m = session.metrics()
     const pose = session.stroke.pose()
 
-    this.player.apply(pose, dt, session.boat.speed)
+    this.player.apply(pose, dt, session.boat.worldSpeed)
     const turnTarget = turnStrengthAt(this.path, m.distance)
     this.turnStrength = THREE.MathUtils.damp(
       this.turnStrength, turnTarget, 4, Math.min(dt, 0.1),
@@ -550,7 +550,7 @@ export class View {
     // ── 페이스 보트 (클래식) ─────────────────────────────────
     if (this.pace) {
       // 페이스 보트는 플레이어와 다른 위상으로 젓는다 — 실루엣이 한 몸처럼 겹치지 않는다
-      if (running) this.paceStroke.onSample(paceStrokeRate(m.intensity, session.baseSplit), undefined, timeSec * 1000)
+      if (running) this.paceStroke.onSample(paceStrokeRate(m.intensity, session.worldBaseSplit), undefined, timeSec * 1000)
       else this.paceStroke.coast()
       this.paceStroke.update(dt)
       this.pace.apply(this.paceStroke.pose(), dt, running ? m.paceSpeed : 0)
@@ -596,7 +596,7 @@ export class View {
         const v = prev + (speed - prev) * (1 - Math.exp(-dt / 0.6))
         this.rivalSpeeds[slot] = v
         if (running && v > 0.3) {
-          stroke.onSample(paceStrokeRate(v / splitToSpeed(session.baseSplit), session.baseSplit), undefined, timeSec * 1000)
+          stroke.onSample(paceStrokeRate(v / splitToSpeed(session.worldBaseSplit), session.worldBaseSplit), undefined, timeSec * 1000)
         } else {
           stroke.coast()
         }
@@ -633,7 +633,7 @@ export class View {
     // 드라이브에 맞춰 아주 약간 밀렸다 당겨진다
     const surge = pose.inWater ? Math.sin(pose.driveProgress * Math.PI) : -0.25
     this.camShake += (surge - this.camShake) * (1 - Math.exp(-dt / 0.12))
-    const speedK = Math.min(1, session.boat.speed / 5)
+    const speedK = Math.min(1, session.boat.worldSpeed / 5)
     // 보이는 보트들이 당기는 범위의 가운데를 잡아야 모두 프레임에 들어온다.
     const targetFrameZ = (Math.min(...pulls) + Math.max(...pulls)) / 2
     this.frameZ += (targetFrameZ - this.frameZ) * (1 - Math.exp(-dt / 0.35))

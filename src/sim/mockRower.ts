@@ -10,9 +10,20 @@ import { splitToPower, powerToSpeed, speedToSplit } from '../game/physics'
 /** 노를 놓은 뒤 플라이휠이 느려지는 시간 상수 (초). 실기기는 5~10초 돈다 */
 const FLYWHEEL_TAU = 2.2
 
+/**
+ * 콘솔 버릇 흉내 (개발용, 주소에 `?simquirk=excider`).
+ * excider: EXCIDER ER처럼 스트로크 레이트·횟수 없이 평균 레이트·거리·페이스·파워만 보내고,
+ * 페이스 필드가 거리와 다른 자다 (거리로는 1:40쯤인데 페이스는 8:00쯤 — 강도 슬라이더를 올리면 5:30까지 빨라진다).
+ */
+export type SimQuirk = 'excider' | null
+
 export class MockSource implements RowerSource {
-  readonly name = '시뮬레이터'
+  readonly name: string
   status: SourceStatus = 'idle'
+
+  constructor(private readonly quirk: SimQuirk = null) {
+    this.name = quirk === 'excider' ? '시뮬레이터 (EXCIDER 흉내)' : '시뮬레이터'
+  }
 
   /** 0~1. UI 슬라이더로 조절해서 아바타 반응을 확인한다. */
   intensity = 0.55
@@ -98,6 +109,24 @@ export class MockSource implements RowerSource {
     const coasting = stopped && this.wheel > 0.3
     const speed = stopped ? (coasting ? this.wheel : 0) : this.wheel
     const power = stopped ? 0 : splitToPower(split)
+
+    if (this.quirk === 'excider') {
+      // 거리는 스트로크 수에 비례하듯 일정하게(5m/s쯤), 페이스 필드는 3.5배 느린 숫자로
+      const rowing = speed > 0.3
+      this.distance += (rowing ? 4.6 + this.intensity * 0.9 : 0) * dt
+      const sample: RowerSample = {
+        at: now,
+        avgStrokeRate: 30,
+        totalDistance: Math.floor(this.distance),
+        instantaneousPace: rowing ? Math.round(speedToSplit(speed) * 3.5) : 0,
+        averagePace: 480,
+        instantaneousPower: Math.round(power / 3),
+        averagePower: 58,
+        resistanceLevel: 4,
+      }
+      for (const fn of this.sampleFns) fn(sample)
+      return
+    }
 
     this.distance += speed * dt
     this.energy += (power * dt) / 4184 * 4  // 아주 대략적인 kcal 환산

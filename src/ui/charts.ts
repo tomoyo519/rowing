@@ -1,6 +1,6 @@
 import type { Course } from '../game/courses'
 import { intensityAt, profileSections } from '../game/profile'
-import { formatClock, formatSplit, formatSplitShort } from '../game/physics'
+import { formatClock, formatSplit, formatSplitShort, SPLIT_DISPLAY_MAX } from '../game/physics'
 import type { CourseTrend, TrendPoint } from '../game/progress'
 
 /**
@@ -213,7 +213,7 @@ export function timeTickLabels(tMax: number, step: number, plotWidth: number): n
  * 직접 표기는 가장 빠른 지점 하나와 끝점뿐이고, 나머지 값은 눈금·툴팁·표가 맡는다.
  */
 export function buildSplitChart(o: SplitChartOptions): SplitChartModel | null {
-  const valid = (p: SplitPoint) => isFinite(p.split) && p.split > 0 && p.split < 600
+  const valid = (p: SplitPoint) => isFinite(p.split) && p.split > 0 && p.split <= SPLIT_DISPLAY_MAX
   const pts = o.curve.filter(valid)
   if (pts.length < 2) return null
   const W = Math.max(200, Math.round(o.width)), H = o.height ?? 140

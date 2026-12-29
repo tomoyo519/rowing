@@ -67,7 +67,8 @@ function raceHtml(cmp: Comparison, grown: boolean): string {
   const last = cmp.now[cmp.now.length - 1]!
   const seconds = last.durationSec > 0 ? last.durationSec : last.elapsed
   const minutes = Math.round(seconds / 60)
-  const past = distanceAt(pace.past, seconds), now = distanceAt(pace.now, seconds)
+  // 물 위의 거리로 — 페이스 눈금이 거리와 다른 기기의 기록은 배율을 곱한다
+  const past = distanceAt(pace.past, seconds) * cmp.scale, now = distanceAt(pace.now, seconds) * cmp.scale
   const max = Math.max(past, now)
   const pastName = `${pastWord(cmp.basis)}의 나`
   const lane = (cls: string, name: string, m: number) => `

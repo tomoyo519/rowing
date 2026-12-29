@@ -5,6 +5,9 @@
  * 한 줄 코칭을 만든다. 순수 함수라 메시지 규칙만 따로 테스트할 수 있다.
  */
 
+import { paceUnit } from './paceScale'
+import { formatSplit } from './physics'
+
 export type Tone = 'great' | 'good' | 'onpace' | 'push' | 'behind'
 
 export interface WindowStats {
@@ -27,6 +30,8 @@ export interface Feedback {
   stats: [string, string][]
   /** 구간 평균 스플릿 − 목표 스플릿 (초). +면 느림 */
   delta: number
+  /** 목표에 딱 맞았는지 (톤의 onpace와 같은 문턱) */
+  onPace: boolean
   /** 페이스 보트 대비 거리차 (m). +면 앞섬 */
   gap: number
 }
@@ -68,12 +73,13 @@ const LINES: Record<Tone, { title: string; body: string }[]> = {
   ],
 }
 
-export function toneOf(delta: number): Tone {
+/** @param unit 초 단위 문턱의 눈금 (paceUnit) — 목표가 4:00보다 느린 기기에서는 문턱이 2·4·8배로 넓어진다 */
+export function toneOf(delta: number, unit = 1): Tone {
   // delta = 실제 - 목표. 스플릿은 작을수록 빠르므로 음수가 앞선 것.
-  if (delta <= -BIG) return 'great'
-  if (delta <= -SMALL) return 'good'
-  if (delta < SMALL) return 'onpace'
-  if (delta < BIG) return 'push'
+  if (delta <= -BIG * unit) return 'great'
+  if (delta <= -SMALL * unit) return 'good'
+  if (delta < SMALL * unit) return 'onpace'
+  if (delta < BIG * unit) return 'push'
   return 'behind'
 }
 
@@ -102,7 +108,8 @@ export function buildFeedback(
     ? `최근 ${Math.round(w.seconds / 60)}분`
     : `최근 ${Math.round(w.seconds)}초`
   const delta = w.split - w.targetSplit
-  const tone = toneOf(delta)
+  const unit = paceUnit(w.targetSplit)
+  const tone = toneOf(delta, unit)
   const pool = LINES[tone]
   const pick = pool[idx % pool.length]!
 
@@ -118,6 +125,7 @@ export function buildFeedback(
     title: pick.title,
     body,
     delta,
+    onPace: Math.abs(delta) < SMALL * unit,
     gap,
     stats: [
       [windowLabel, fmt(w.split)],
@@ -127,9 +135,4 @@ export function buildFeedback(
   }
 }
 
-function fmt(sec: number): string {
-  if (!isFinite(sec) || sec <= 0 || sec > 600) return '--:--'
-  const m = Math.floor(sec / 60)
-  const s = sec - m * 60
-  return `${m}:${s.toFixed(1).padStart(4, '0')}`
-}
+const fmt = formatSplit

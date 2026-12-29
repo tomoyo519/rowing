@@ -1,4 +1,5 @@
 import { personalBest, totalDistance, type Lifetime, type SessionRecord } from './history'
+import { recordScale, sameScale } from './paceScale'
 import { addDays, dateKeyOf, isActive, streak as streakOf, type DayMarks } from './journal'
 
 /**
@@ -295,7 +296,9 @@ export function buildBoost(input: BoostInput): BoostModel {
   const crossed = DISTANCE_MILESTONES_KM.filter(k => lifetimeBefore.distance < k * 1000 && lifetimeAfter.distance >= k * 1000).pop()
   if (crossed) add('milestone', '누적 거리 돌파', `${crossed} km`, 'gold')
   if (others.length > 0 && total > Math.max(...others.map(totalDistance))) add('longest', '역대 최장 거리', `${km(total)} km`, 'teal')
-  const timed = others.filter(r => r.elapsed >= FASTEST_MIN_SECONDS && isFinite(r.avgSplit) && r.avgSplit > 0)
+  // 페이스는 눈금이 같은 기록끼리만 견준다 — 화면 페이스가 8:00인 기기의 기록을 1:40이던 기록과 견주면 영영 못 이기거나 늘 이긴다
+  const scale = recordScale(rec)
+  const timed = others.filter(r => r.elapsed >= FASTEST_MIN_SECONDS && isFinite(r.avgSplit) && r.avgSplit > 0 && sameScale(recordScale(r), scale))
   if (rec.elapsed >= FASTEST_MIN_SECONDS && isFinite(rec.avgSplit) && rec.avgSplit > 0
     && timed.length > 0 && rec.avgSplit < Math.min(...timed.map(r => r.avgSplit))) {
     add('fastest', '역대 최고 페이스', '', 'teal')
@@ -322,7 +325,7 @@ export function buildBoost(input: BoostInput): BoostModel {
     goals.push({
       id: 'record',
       title: `최고 기록까지 ${Math.max(1, Math.round(need))} m`,
-      detail: `500m마다 ${Math.max(0.1, splitGain(rec.elapsed, rec.distance, pb.distance)).toFixed(1)}초만 당기면 닿아요`,
+      detail: `500m마다 ${Math.max(0.1, splitGain(rec.elapsed, rec.distance, pb.distance) * scale).toFixed(1)}초만 당기면 닿아요`,
     })
   } else if (rec.completed) {
     // 새 기록(또는 첫 완주) 다음엔 오늘보다 조금 먼 깔끔한 숫자 하나
@@ -330,7 +333,7 @@ export function buildBoost(input: BoostInput): BoostModel {
     goals.push({
       id: 'record',
       title: `다음 목표 ${km(target)} km`,
-      detail: `오늘보다 ${Math.round(target - rec.distance)} m · 500m마다 ${Math.max(0.1, splitGain(rec.elapsed, rec.distance, target)).toFixed(1)}초`,
+      detail: `오늘보다 ${Math.round(target - rec.distance)} m · 500m마다 ${Math.max(0.1, splitGain(rec.elapsed, rec.distance, target) * scale).toFixed(1)}초`,
     })
   } else {
     goals.push({

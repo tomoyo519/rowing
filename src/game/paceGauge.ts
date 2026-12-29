@@ -8,7 +8,11 @@
  * (느린 쪽 1초 = 반쪽의 1/25, 빠른 쪽 1초 = 반쪽의 1/15), 멀어질수록 같은 1초가 차지하는 폭이 줄어
  * 왼쪽 끝이 2분 느림, 오른쪽 끝이 1분 빠름이다. 곧은 눈금이던 때엔 25초만 느려져도 막대가 끝에 붙어
  * 그 뒤로는 얼마나 더 느려지든 움직이지 않았다 — 숫자는 +40인데 막대는 +25 그대로였다.
+ *
+ * 아래의 초는 모두 목표가 2:15 근처일 때의 값이다. 목표가 4:00보다 느린 기기(페이스를 5~10분대로 보내는 콘솔)에서는
+ * 눈금 전체를 unit배(2·4·8, game/paceScale.ts의 paceUnit)로 넓힌다 — 목표 8:00이면 ±8초가 '유지'고 양 끝은 8분 느림·4분 빠름이다.
  */
+import { SPLIT_DISPLAY_MAX } from './physics'
 
 /** 가운데 기울기 (초). 목표 근처에서 느린 쪽 1초는 반쪽의 1/25, 빠른 쪽 1초는 1/15를 움직인다 — 빠른 쪽은 여유가 작아 더 민감하다 */
 export const GAUGE_SLOW_SPAN = 25
@@ -30,12 +34,14 @@ export interface PaceGauge {
   state: PaceGaugeState
 }
 
-export function paceGaugeState(split: number, targetSplit: number): PaceGauge {
-  const valid = isFinite(split) && split > 0 && split < 600 && isFinite(targetSplit) && targetSplit > 0
+/** @param unit 눈금 배율 (paceUnit). 허용 범위가 그만큼 넓어진다 */
+export function paceGaugeState(split: number, targetSplit: number, unit = 1): PaceGauge {
+  const valid = isFinite(split) && split > 0 && split <= SPLIT_DISPLAY_MAX && isFinite(targetSplit) && targetSplit > 0
   const delta = valid ? split - targetSplit : Infinity
+  const tolerance = GAUGE_TOLERANCE * unit
   const state: PaceGaugeState = !valid
     ? 'idle'
-    : delta > GAUGE_TOLERANCE ? 'behind' : delta < -GAUGE_TOLERANCE ? 'ahead' : 'ok'
+    : delta > tolerance ? 'behind' : delta < -tolerance ? 'ahead' : 'ok'
   return { delta, state }
 }
 
@@ -83,9 +89,9 @@ export interface PaceGaugeBar {
 }
 
 /** 느리면(delta > 0) 가운데에서 왼쪽으로, 빠르면 오른쪽으로 자란다. 끝(2분 느림·1분 빠름)까지 계속 움직인다. */
-export function paceGaugeBar(delta: number): PaceGaugeBar {
+export function paceGaugeBar(delta: number, unit = 1): PaceGaugeBar {
   if (!isFinite(delta)) return { left: 50, right: 50 }
-  const w = paceGaugeReach(delta) * 50
+  const w = paceGaugeReach(delta / unit) * 50
   return delta > 0 ? { left: 50 - w, right: 50 } : { left: 50, right: 50 - w }
 }
 
@@ -130,13 +136,13 @@ const spanText = (seconds: number) => (seconds >= 60 && seconds % 60 === 0 ? `${
  * 눈금 아래 글자. 부호를 쓰지 않고 말로 적는다 — 큰 숫자는 느리면 +, 빠르면 −인데(스플릿의 차이)
  * 막대는 느린 쪽이 왼쪽이라, 눈금에 −25s·+15s라고 적으면 숫자와 눈금의 부호가 서로 반대로 읽힌다.
  */
-export function paceGaugeLabels(): PaceGaugeLabel[] {
+export function paceGaugeLabels(unit = 1): PaceGaugeLabel[] {
   const slowMid = 30, fastMid = 10
   return [
-    { pct: 0, text: `${spanText(GAUGE_SLOW_MAX)} 느림`, place: 'start' },
-    { pct: 50 - paceGaugeReach(slowMid) * 50, text: spanText(slowMid), place: 'mid' },
+    { pct: 0, text: `${spanText(GAUGE_SLOW_MAX * unit)} 느림`, place: 'start' },
+    { pct: 50 - paceGaugeReach(slowMid) * 50, text: spanText(slowMid * unit), place: 'mid' },
     { pct: 50, text: '목표', place: 'center' },
-    { pct: 50 + paceGaugeReach(-fastMid) * 50, text: spanText(fastMid), place: 'mid' },
-    { pct: 100, text: `${spanText(GAUGE_FAST_MAX)} 빠름`, place: 'end' },
+    { pct: 50 + paceGaugeReach(-fastMid) * 50, text: spanText(fastMid * unit), place: 'mid' },
+    { pct: 100, text: `${spanText(GAUGE_FAST_MAX * unit)} 빠름`, place: 'end' },
   ]
 }

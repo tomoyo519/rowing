@@ -90,13 +90,20 @@ const base = (truth: Truth) => ({
 })
 const paceOf = (speed: number) => speed > 0.3 ? Math.round(500 / speed) : 0
 
-const CONSOLES: Record<string, { make: Console; hz?: number; pace: 'device' | 'distance'; note: string; launchWithin?: number }> = {
+/**
+ * pace: 화면 페이스가 어디서 오는지.
+ *  - device: 기기 페이스(또는 파워)가 거리와 맞는다
+ *  - distance: 페이스·파워가 없어 거리로 잰다
+ *  - scaled: 페이스 필드는 오는데 거리와 몇 배 다르다 — 화면에는 기기 값을 그대로 적고(로잉머신 화면과 같은 숫자),
+ *    물 위의 보트·결승선만 거리에 맞춘다. 그 숫자가 뜻이 있는지는 앱이 판단하지 않는다
+ */
+const CONSOLES: Record<string, { make: Console; hz?: number; pace: 'device' | 'distance' | 'scaled'; note: string; launchWithin?: number }> = {
   '표준: 페이스·파워·거리·스트로크를 2Hz로': {
     pace: 'device', note: '기준',
     make: t => ({ ...base(t), instantaneousPace: paceOf(t.speed), instantaneousPower: Math.round(2.8 * t.speed ** 3) }),
   },
   '페이스를 0.1초 단위로 보낸다 (10배)': {
-    pace: 'distance', note: '단위가 틀린 펌웨어',
+    pace: 'scaled', note: '단위가 틀린 펌웨어',
     make: t => ({ ...base(t), instantaneousPace: paceOf(t.speed) * 10 }),
   },
   '페이스가 늘 0xFFFF, 파워는 0': {
@@ -108,11 +115,11 @@ const CONSOLES: Record<string, { make: Console; hz?: number; pace: 'device' | 'd
     make: t => base(t),
   },
   '페이스 자리에 남은 시간(초)이 들어온다': {
-    pace: 'distance', note: '필드가 밀린 파싱 — 20분에서 줄어든다',
+    pace: 'scaled', note: '필드가 밀린 파싱 — 20분에서 줄어든다',
     make: t => ({ ...base(t), instantaneousPace: Math.max(0, Math.round(1200 - t.t)) }),
   },
   '페이스 자리에 경과 시간(초)이 들어온다': {
-    pace: 'distance', note: '필드가 밀린 파싱 — 0에서 늘어난다',
+    pace: 'scaled', note: '필드가 밀린 파싱 — 0에서 늘어난다',
     make: t => ({ ...base(t), instantaneousPace: Math.round(t.t) }),
   },
   '거리를 스트로크마다 한 번만 올린다': {
@@ -140,7 +147,7 @@ const CONSOLES: Record<string, { make: Console; hz?: number; pace: 'device' | 'd
     make: t => ({ strokeRate: t.rowing ? SPM : 0, strokeCount: 0, totalDistance: Math.floor(t.distance) }),
   },
   '스트로크 수가 늘 0이고 페이스는 0.1초 단위': {
-    pace: 'distance', note: '세지 않는 카운터 + 틀린 단위', launchWithin: 10,
+    pace: 'scaled', note: '세지 않는 카운터 + 틀린 단위', launchWithin: 10,
     make: t => ({ strokeRate: t.rowing ? SPM : 0, strokeCount: 0, totalDistance: Math.floor(t.distance), instantaneousPace: paceOf(t.speed) * 10 }),
   },
   '파워만 보낸다 (Concept2 식과 맞는 파워)': {
@@ -162,36 +169,46 @@ const CONSOLES: Record<string, { make: Console; hz?: number; pace: 'device' | 'd
 describe('실기기 흉내: 콘솔 버릇별 15분', () => {
   for (const [name, spec] of Object.entries(CONSOLES)) {
     describe(name, () => {
-      const { s, launchDelay } = ride(spec.make, spec.hz ?? 2)
+      const { s, launchDelay, truth } = ride(spec.make, spec.hz ?? 2)
       const m = s.metrics()
+      const scaled = spec.pace === 'scaled'
 
       it('첫 스트로크가 끝나고 몇 초 안에 출발한다', () => {
         expect(launchDelay).toBeLessThan(spec.launchWithin ?? 6)
         expect(s.phase).toBe('running')
       })
 
-      it('화면 페이스가 출발 20초 뒤부터 끝까지 실제 페이스로 나온다', () => {
+      it.runIf(scaled)('페이스가 거리와 다른 자여도 물 위의 보트는 거리대로 간다', () => {
+        expect(m.paceScaled).toBe(true)
+        expect(m.paceDistrusted).toBe(false)
+        expect(Math.abs(m.worldSpeed - TRUE_SPEED) / TRUE_SPEED).toBeLessThan(0.2)
+        expect(Math.abs(m.distance - (truth.distance - 1234))).toBeLessThan(30)
+        expect(thinCurve(s.track)[0]?.t).toBe(0)
+      })
+
+      it.skipIf(scaled)('화면 페이스가 출발 20초 뒤부터 끝까지 실제 페이스로 나온다', () => {
         const v = validShare(s, 20)
         expect(v.rows).toBeGreaterThan(600)
         expect(v.share).toBeGreaterThan(0.95)
       })
 
-      it('기록 곡선이 첫 1분부터 있다 (중간부터 시작하지 않는다)', () => {
+      it.skipIf(scaled)('기록 곡선이 첫 1분부터 있다 (중간부터 시작하지 않는다)', () => {
         const curve = thinCurve(s.track)
         expect(curve[0]?.t).toBe(0)
         expect(curve.length).toBeGreaterThanOrEqual(14)
         expect(curve.every(p => Math.abs(p.split - TARGET) / TARGET < 0.12)).toBe(true)
       })
 
-      it('목표대로 저었으니 페이스 보트는 가까이 있다', () => {
+      it.skipIf(scaled)('목표대로 저었으니 페이스 보트는 가까이 있다', () => {
         // 15분 동안 20초 쉬었으니 그만큼(약 74m)은 뒤처진다 — 그 밖의 어긋남은 작아야 한다
         const restLoss = 20 * TRUE_SPEED
         expect(m.gap).toBeGreaterThan(-restLoss - 30)
         expect(m.gap).toBeLessThan(15)
       })
 
-      it(`속도 출처: ${spec.pace === 'device' ? '기기 페이스' : '거리'} (${spec.note})`, () => {
+      it(`속도 출처: ${spec.pace === 'distance' ? '거리' : '기기 페이스'} (${spec.note})`, () => {
         if (spec.pace === 'device') expect(['pace', 'power']).toContain(m.speedSource)
+        else if (scaled) expect(m.speedSource).toBe('pace')
         else expect(m.speedSource).toBe('distance')
       })
     })
@@ -206,7 +223,6 @@ describe('실기기 흉내: 콘솔 버릇별 15분', () => {
  * 거리가 스트로크마다 한 덩어리씩 오르는지(횟수 기반 콘솔) 매 패킷 조금씩 오르는지는 아직 모른다 — 둘 다 흘려 본다.
  */
 const EXCIDER_SPEED = 9130 / 1800          // 5.07 m/s
-const EXCIDER_SPLIT = 500 / EXCIDER_SPEED  // 98.6 s
 const EXCIDER_SPM = 30
 
 /** 순간 페이스 필드: 스크린샷의 곡선처럼 10분+ → 5:28 → 10분+로 천천히 오간다 */
@@ -248,7 +264,7 @@ const EXCIDER: Record<string, { make: () => Console; hz: number }> = {
 describe('EXCIDER ER 흉내 (스트로크 필드 없음 · 페이스가 거리와 3~6배 어긋남)', () => {
   for (const [name, spec] of Object.entries(EXCIDER)) {
     describe(name, () => {
-      const { s, launchDelay } = ride(spec.make(), spec.hz, 15, true, EXCIDER_SPEED, EXCIDER_SPM)
+      const { s, launchDelay, truth } = ride(spec.make(), spec.hz, 15, true, EXCIDER_SPEED, EXCIDER_SPM)
       const m = s.metrics()
 
       it('젓기 시작하고 8초 안에 출발한다 (스트로크 수가 없어도)', () => {
@@ -256,18 +272,36 @@ describe('EXCIDER ER 흉내 (스트로크 필드 없음 · 페이스가 거리�
         expect(s.phase).toBe('running')
       })
 
-      it('화면 페이스는 거리로 잰 값(약 1:39)이고 출발 25초 뒤부터 끝까지 나온다', () => {
-        expect(m.speedSource).toBe('distance')
-        const v = validShare(s, 25, 0.12, 15, EXCIDER_SPLIT)
-        expect(v.rows).toBeGreaterThan(600)
-        expect(v.share).toBeGreaterThan(0.93)
+      it('화면 페이스는 기기가 보낸 값 그대로다 (5~10분대) — 로잉머신 화면과 같은 숫자', () => {
+        expect(m.speedSource).toBe('pace')
+        expect(m.paceScaled).toBe(true)
+        expect(m.paceDistrusted).toBe(false)
+        const rows = s.track.filter(r => r.t >= 25 && (r.t < 445 || r.t > 515))
+        const good = rows.filter(r => isFinite(r.split) && Math.abs(r.split - exciderPace(r.t)) / exciderPace(r.t) <= 0.12)
+        expect(rows.length).toBeGreaterThan(600)
+        expect(good.length / rows.length).toBeGreaterThan(0.93)
+        // 평균 스플릿도 같은 자다 (거리로 낸 1:39가 아니다)
+        expect(m.avgSplit).toBeGreaterThan(400)
+        expect(m.avgSplit).toBeLessThan(520)
       })
 
-      it('기록 곡선이 첫 1분부터 있고 5~10분대 값이 섞이지 않는다', () => {
+      it('기록 곡선이 첫 1분부터 있고 기기 페이스의 범위(5:20~10:20) 안이다', () => {
         const curve = thinCurve(s.track)
         expect(curve[0]?.t).toBe(0)
         expect(curve.length).toBeGreaterThanOrEqual(14)
-        expect(curve.every(p => p.split < 130)).toBe(true)
+        expect(curve.every(p => p.split >= 320 && p.split <= 640)).toBe(true)
+      })
+
+      it('물 위의 보트는 거리대로 간다 — 화면 페이스(8:00)로 가면 기어간다', () => {
+        expect(Math.abs(m.distance - (truth.distance - 1234))).toBeLessThan(40)
+        expect(Math.abs(m.worldSpeed - EXCIDER_SPEED) / EXCIDER_SPEED).toBeLessThan(0.2)
+        expect(m.paceScale).toBeGreaterThan(3)
+        expect(m.paceScale).toBeLessThan(6.5)
+      })
+
+      it('스트로크 수를 기기가 안 보내도 센다 (30spm으로 15분, 20초 쉼)', () => {
+        expect(m.strokeCount).toBeGreaterThan(390)
+        expect(m.strokeCount).toBeLessThan(470)
       })
 
       it('아바타가 젓는다 — 스트로크 레이트를 어디선가 얻는다', () => {
@@ -276,23 +310,17 @@ describe('EXCIDER ER 흉내 (스트로크 필드 없음 · 페이스가 거리�
         expect(rowing.length / rows.length).toBeGreaterThan(0.95)
       })
 
-      it('고정 티어(2:15)로는 페이스 보트가 멀리 사라지지만, 맞춤이면 끝까지 보이는 거리에 있다', () => {
-        // 고정 티어: 15분 뒤 1km 가까이 앞서 있다 — 뒤로 160m를 넘으면 화면에서 사라진다
-        expect(m.gap).toBeGreaterThan(900)
-        const auto = ride(spec.make(), spec.hz, 15, true, EXCIDER_SPEED, EXCIDER_SPM, x => { x.autoPaceAt = AUTO_PACE_AT_SEC })
-        // 출발 1분 30초쯤 내 페이스(약 1:39)로 기준이 잡힌다
-        expect(Math.abs(auto.s.baseSplit - EXCIDER_SPLIT)).toBeLessThan(5)
-        expect(auto.s.autoPaceAt).toBeNull()
-        const after = auto.s.track.filter(r => r.t >= AUTO_PACE_AT_SEC + 5)
-        expect(after.length).toBeGreaterThan(700)
-        // 보이는 범위: 페이스 보트가 내 뒤 160m ~ 앞 320m (view.ts ACTOR_BEHIND_M · ACTOR_AHEAD_M). 가운데 20초 쉰 만큼(약 100m)은 뒤처진다
-        expect(Math.max(...after.map(r => r.gap))).toBeLessThan(160)
-        expect(Math.min(...after.map(r => r.gap))).toBeGreaterThan(-320)
+      it('고정 티어(2:15)로 출발해도 10초쯤에 목표가 기기 페이스로 옮겨 간다 — 2:15는 이 화면에서 닿을 수 없는 숫자다', () => {
+        const early = ride(spec.make(), spec.hz, 1, false, EXCIDER_SPEED, EXCIDER_SPM)
+        expect(Math.abs(early.s.baseSplit - exciderPace(10))).toBeLessThan(40)
+        expect(early.s.metrics().paceUnit).toBe(4)
+        expect(Math.abs(early.s.metrics().gap)).toBeLessThan(40)
       })
 
       it('맞춤은 따라오기까지 켠다 — 쉬었다 와도 페이스 보트는 한 화면(90m) 안으로 돌아온다', () => {
         const follow = ride(spec.make(), spec.hz, 15, true, EXCIDER_SPEED, EXCIDER_SPM, x => { x.autoPaceAt = AUTO_PACE_AT_SEC; x.followPace = true })
-        expect(Math.abs(follow.s.baseSplit - EXCIDER_SPLIT)).toBeLessThan(5)
+        // 목표는 화면 페이스를 따라온다 (끝날 무렵 기기 페이스는 5:20)
+        expect(Math.abs(follow.s.baseSplit - exciderPace(890))).toBeLessThan(25)
         const after = follow.s.track.filter(r => r.t >= AUTO_PACE_AT_SEC + 5)
         // 가운데 20초 쉬는 동안만 잠깐 벌어진다 (약 100m) — 다시 젓기 시작하면 10초쯤 뒤 옆으로 온다
         expect(Math.max(...after.map(r => Math.abs(r.gap)))).toBeLessThan(200)

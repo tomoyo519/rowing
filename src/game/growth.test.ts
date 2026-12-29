@@ -104,8 +104,10 @@ describe('과거의 나와 지금의 나', () => {
 
   it('페이스로 볼 수 없는 기록(거의 멈춰 있던 것, 튄 값, 0, NaN)은 견주지 않는다 — 맞춤 페이스와 같은 범위다', () => {
     expect(SPLIT_RANGE).toEqual([60, 300])
-    const ok = [rec('2026-12-01', { avgSplit: 60 }), rec('2026-12-02', { avgSplit: 300 })]
-    const h = [...ok, ...[59.9, 300.1, 598, 0, -150, NaN, Infinity].map((avgSplit, i) => rec(`2026-12-${10 + i}`, { avgSplit }))]
+    // 거리도 그 페이스로 간 만큼이다 (거리와 몇 배 다르면 페이스 눈금이 다른 기기의 기록으로 본다 — 아래 따로)
+    const at = (date: string, avgSplit: number) => rec(date, { avgSplit, ...(avgSplit > 0 && isFinite(avgSplit) ? { distance: distanceAt(avgSplit, 1800) } : {}) })
+    const ok = [at('2026-12-01', 60), at('2026-12-02', 300)]
+    const h = [...ok, ...[59.9, 300.1, 598, 0, -150, NaN, Infinity].map((avgSplit, i) => at(`2026-12-${10 + i}`, avgSplit))]
     expect(comparable(h).map(r => r.id)).toEqual(ok.map(r => r.id))
     expect(growthSeries(h, 'pace').map(p => p.value)).toEqual([60, 300])
     expect(inCourse(h)).toHaveLength(9)   // 저은 거리는 그대로 센다
@@ -165,8 +167,23 @@ describe('흐름 그래프', () => {
     expect(valueText('pace', 119.96)).toBe('2:00.0')
     expect(valueText('pace', 143.14)).toBe('2:23.1')
     // 가장 느린 기록(5:00)이 있어도 축에 읽을 수 없는 눈금이 없다
-    const slow = [rec('2026-12-01', { avgSplit: 300 }), rec('2026-12-02', { avgSplit: 180 })]
+    const slow = [rec('2026-12-01', { avgSplit: 300, distance: 3000 }), rec('2026-12-02', { avgSplit: 180, distance: 5000 })]
     expect(buildGrowthChart(growthSeries(slow, 'pace'), 'pace', null, 600)!.html).not.toMatch(/--:--|NaN|:60/)
+  })
+
+  it('페이스 눈금이 다른 기록(화면 8:00, 거리로는 2:30)은 페이스만 따로 견준다 — 가장 최근 기록의 눈금을 따른다', () => {
+    const plain = [150, 148, 146].map((s, i) => rec(`2026-11-0${i + 1}`, { avgSplit: s }))
+    const scaled = [500, 490, 480, 470].map((s, i) => rec(`2026-12-0${i + 1}`, { avgSplit: s, paceSplit: s }))
+    const h = comparable([...plain, ...scaled])
+    expect(h).toHaveLength(7)
+    // 흐름: 눈금이 같은 네 번만
+    expect(growthSeries(h, 'pace').map(p => p.value)).toEqual([500, 490, 480, 470])
+    expect(growthSeries(h, 'distance')).toHaveLength(7)
+    // 비교: 처음 세 번(예전 눈금)에는 견줄 페이스가 없다 — 페이스 줄은 빠지고 거리·파워는 남는다
+    const c = compare(h, 'first', today)!
+    expect(c.changes.find(x => x.id === 'pace')).toBeUndefined()
+    expect(c.changes.find(x => x.id === 'distance')).toBeDefined()
+    expect(c.scale).toBeCloseTo(470 / 150, 5)
   })
 
   it('기록이 많아 점이 붙으면 점을 빼고 선과 최고만 남긴다', () => {

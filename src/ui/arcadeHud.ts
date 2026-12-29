@@ -107,7 +107,9 @@ export class ArcadeHud {
   }
 
   /** 파워 구간 카드 — 예고(soon)와 진행(active) */
-  setZone(v: ZoneView | null) {
+  /** @param unit 초 단위 문턱의 눈금 (paceUnit) */
+  setZone(v: ZoneView | null, unit = 1) {
+    const margin = 3 * unit
     const card = $('zone-card')
     const state = v?.state ?? null
     if (state !== this.lastZoneState) {
@@ -120,14 +122,14 @@ export class ArcadeHud {
     this.setText('zone-rem', `${Math.ceil(v.remaining)}초`)
     $('zone-fill').style.transform = `scaleX(${(v.state === 'active' ? v.progress : 1 - v.remaining / 10).toFixed(3)})`
     if (v.state === 'soon') {
-      this.setText('zone-sub', `30초 동안 목표보다 3초 빠르게`)
+      this.setText('zone-sub', `30초 동안 목표보다 ${margin}초 빠르게`)
       card.classList.remove('ok', 'behind')
     } else {
-      const ok = isFinite(v.delta) && v.delta <= -3
+      const ok = isFinite(v.delta) && v.delta <= -margin
       const have = isFinite(v.avgSplit)
       this.setText('zone-sub', have
-        ? `지금 ${formatSplitShort(v.avgSplit)} · 목표 ${formatSplitShort(v.targetSplit - 3)} · ${v.delta <= 0 ? '−' : '+'}${Math.abs(v.delta).toFixed(1)}초 ${ok ? '✓' : ''}`
-        : `목표 ${formatSplitShort(v.targetSplit - 3)} 이하로`)
+        ? `지금 ${formatSplitShort(v.avgSplit)} · 목표 ${formatSplitShort(v.targetSplit - margin)} · ${v.delta <= 0 ? '−' : '+'}${Math.abs(v.delta).toFixed(1)}초 ${ok ? '✓' : ''}`
+        : `목표 ${formatSplitShort(v.targetSplit - margin)} 이하로`)
       card.classList.toggle('ok', ok)
       card.classList.toggle('behind', have && !ok)
     }

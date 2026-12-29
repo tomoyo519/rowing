@@ -15,7 +15,9 @@ import { RaceHud } from './ui/raceHud'
 import { deltaChipHtml, renderSplitChart, sparklineSvg } from './ui/charts'
 import { View } from './three/view'
 import type { RigBody } from './three/rig'
-import { formatSplit, formatSplitShort, formatClock } from './game/physics'
+import { formatSplit, formatSplitShort, formatClock, SPLIT_DISPLAY_MAX } from './game/physics'
+import { isScaled, paceUnit, recordScale } from './game/paceScale'
+import { RideLog, loadRideLogs, storeRideLog } from './diag/rideLog'
 import { RowingMetronome } from './audio/metronome'
 import { AudioCues } from './audio/cues'
 import { AMBIENT_AUDIO_ATTRIBUTION_URL, AmbientSoundscape } from './audio/ambience'
@@ -52,6 +54,12 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 /** 빌드 식별자(커밋 해시·빌드 일시). 화면과 복사 로그에 함께 찍어 보고가 어느 빌드인지 바로 가린다 */
 const BUILD = typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'
 $('build-stamp').textContent = `빌드 ${BUILD}`
+/** 운동 로그 — 타는 동안 기기 값과 화면 값을 나란히 적는다 (diag/rideLog.ts). 진단 로그가 사건을 여기에도 적으므로 맨 위에 둔다 */
+const rideLog = new RideLog()
+let rideLogStartedAt = 0
+let nextRideLogSaveAt = 20
+/** 0.25초 넘게 걸린 프레임 수 — 운동 로그의 state 줄에 적고 지운다 (소리·움직임이 끊겼다는 보고를 되짚는다) */
+let slowFrames = 0
 $('ble-log-build').textContent = BUILD
 const show = (id: string) => {
   for (const s of document.querySelectorAll('.screen')) s.classList.remove('active')
@@ -59,6 +67,8 @@ const show = (id: string) => {
 }
 
 let source: RowerSource | null = null
+/** 지금 연결된 기기의 페이스 눈금 배율 — 이번 연결의 레이스에서 잰 값. 아직 안 탔으면 null (knownPaceScale이 기록에서 찾는다) */
+let devicePaceScale: number | null = null
 let session: Session | null = null
 let view: View | null = null
 let selectedCourse: Course = COURSES[0]!
@@ -73,8 +83,42 @@ const AUTO_TIER_ID = 'auto'
 const AUTO_TIER_FALLBACK = PACE_TIERS[1]!
 const TIER_KEY = 'makeRowing.tier.v1'
 const AUTO_TIER_FOLLOWS = '멀어지면 페이스 보트가 다시 옆으로 따라옵니다'
+/**
+ * 지금 연결된 기기의 페이스 눈금 배율 (화면 페이스의 1m가 물 위에서 몇 m인지). 같은 자면 1, 아직 모르면 null.
+ * 이번 연결에서 잰 값이 먼저고, 없으면 같은 이름의 기기로 탄 가장 최근 기록에서 읽는다.
+ */
+function knownPaceScale(): number | null {
+  if (devicePaceScale !== null) return devicePaceScale
+  const name = source?.name
+  if (!name) return null
+  const last = loadHistory().filter(r => r.device === name).sort((a, b) => b.at.localeCompare(a.at))[0]
+  return last ? recordScale(last) : null
+}
+/** 내 페이스 — 지금 기기와 눈금이 같은 기록에서만 낸다 */
+function myPace() { return personalPace(loadHistory(), undefined, knownPaceScale()) }
+
+/**
+ * 이 티어로 출발할 기준 스플릿(화면 페이스)과 눈금 배율.
+ * 페이스를 5~10분대로 보내는 기기에서는 고정 티어의 숫자(2:15)가 그 화면에서 뜻이 없다 —
+ * 같은 눈금의 내 기록이 있으면 그 페이스로 출발하고, 없으면 티어 숫자를 그 눈금으로 옮겨 출발해 달리면서 내 페이스로 맞춘다
+ * (measure — 출발 1분 30초에. 그 전에도 1.6배 넘게 어긋나면 Session의 눈금 지킴이가 10초쯤에 맞춘다).
+ */
+function racePlan(tier: PaceTier = selectedTier): { base: number; scale: number; measure: boolean } {
+  const known = knownPaceScale()
+  const personal = myPace()
+  const auto = tier.id === AUTO_TIER_ID
+  const scale = known !== null && isScaled(known) ? known : auto && personal ? personal.scale : 1
+  if (scale === 1) return { base: tier.split, scale, measure: auto && !personal?.measured }
+  if (personal) return { base: personal.split, scale, measure: !personal.measured }
+  return { base: Math.min(BASE_SPLIT_MAX, Math.round(tier.split * scale)), scale, measure: true }
+}
+/** 지금 기기가 페이스를 거리와 다른 자로 보내는지 — 그러면 고정 단계의 숫자 대신 내 페이스로 출발한다고 알린다 */
+function scaledDeviceHint(): string | null {
+  return racePlan().scale === 1 ? null : '이 로잉머신은 페이스를 거리와 다른 눈금으로 보냅니다 — 어떤 단계를 골라도 로잉머신 화면에 나오는 내 페이스에 맞춰 출발합니다.'
+}
+
 function autoTier(): PaceTier {
-  const personal = personalPace(loadHistory())
+  const personal = myPace()
   if (!personal) {
     return { id: AUTO_TIER_ID, label: '맞춤', split: AUTO_TIER_FALLBACK.split, hint: `첫 로잉 — 출발 1분 30초에 그동안의 내 페이스를 재서 페이스 보트를 옆에 둡니다. ${AUTO_TIER_FOLLOWS}` }
   }
@@ -86,7 +130,7 @@ function autoTier(): PaceTier {
   }
 }
 /** 맞춤 티어가 내 기록에서 나온 값인지 (아니면 달리면서 잰다) */
-function autoTierHasHistory(): boolean { return personalPace(loadHistory()) !== null }
+function autoTierHasHistory(): boolean { return myPace() !== null }
 function loadTier(): PaceTier {
   let id: string | null = null
   try { id = localStorage.getItem(TIER_KEY) } catch { /* 저장소 미지원 */ }
@@ -136,6 +180,7 @@ const BLE_LOG_LIMIT = 120
  *              (패널이 저절로 열리거나 "연결 기록 보기" 버튼이 생기지 않는다)
  */
 function appendBleLog(entry: BleDiagnosticEntry, quiet = false) {
+  rideLog.event(rideWall(), entry.code, entry.message)
   bleLog.push(entry)
   if (bleLog.length > BLE_LOG_LIMIT) bleLog.shift()
 
@@ -216,7 +261,7 @@ function historyDigestText(): string {
     if (!all.length) return 'history (없음)'
     const rows = all.slice(0, 6).map(r => {
       const pts = r.curve ?? []
-      const valid = pts.filter(p => isFinite(p.split) && p.split > 0 && p.split < 600)
+      const valid = pts.filter(p => isFinite(p.split) && p.split > 0 && p.split <= SPLIT_DISPLAY_MAX)
       return `history ${r.at} ${r.courseId} mode=${r.mode ?? 'classic'} elapsed=${Math.round(r.elapsed)} dist=${Math.round(r.distance)}`
         + ` avg=${isFinite(r.avgSplit) ? r.avgSplit.toFixed(1) : '-'} done=${r.completed} gap=${Math.round(r.gap)}`
         + ` curve=${valid.length}/${pts.length} first=${valid[0]?.t ?? '-'} last=${valid[valid.length - 1]?.t ?? '-'} coins=${r.coins ?? '-'}`
@@ -248,7 +293,7 @@ function sessionTraceText(s: Session | null = session): string {
     `session course=${s.course.id} mode=${s.mode} base=${s.baseSplit}s phase=${s.phase} elapsed=${m.elapsed.toFixed(1)} remaining=${m.remaining.toFixed(0)} duration=${s.durationSec} ext=${s.extensions} sim=${source instanceof MockSource}`,
     `session dist=${m.distance.toFixed(1)} speedDist=${s.speedDistance.toFixed(1)} paceBoat=${s.paceDistance.toFixed(1)} gap=${m.gap.toFixed(1)} gapTotal=${m.gapTotal.toFixed(1)} follow=${s.followPace ? 'on' : 'off'} ghost=${ghost} ghostGap=${m.ghostGap === null ? '-' : m.ghostGap.toFixed(1)}`
       + ` split=${num(m.split)} target=${num(m.targetSplit)} avg=${num(m.avgSplit)} spm=${m.spm.toFixed(1)} hr=${m.heartRate ?? '-'}`,
-    `session speedSource=${m.speedSource} paceDistrusted=${m.paceDistrusted} stalled=${m.stallReason ?? 'no'} strokes=${m.strokeCount}`
+    `session speedSource=${m.speedSource} paceDistrusted=${m.paceDistrusted} paceScale=${m.paceScale.toFixed(3)} unit=${m.paceUnit} stalled=${m.stallReason ?? 'no'} strokes=${m.strokeCount}`
       + ` samples=${d.samples} rate=${d.hz.toFixed(2)}Hz fields=${Object.entries(d.fields).map(([k, v]) => `${k}:${v}`).join(',')}`,
     `session lastRaw=${raw ? describeRowerData(raw) : '-'}`,
   ]
@@ -274,6 +319,8 @@ function diagBody(reason: string, traceOf: Session | null = session): string {
   const withHistory = reason === 'open' || reason === 'manual' || reason === 'finished' || reason === 'quit'
   return `${bleLogText()}\n\n--- ${reason} @ ${new Date().toISOString()} ---\n${envText()}\n${sessionTraceText(traceOf)}`
     + (withHistory ? `\n${historyDigestText()}` : '')
+    // 끝난 운동은 기기가 보낸 값과 화면의 값을 나란히 적은 운동 로그도 같이 보낸다
+    + (reason === 'finished' || reason === 'quit' ? `\n--- ride log ---\n${rideLog.text()}` : '')
 }
 
 /**
@@ -358,6 +405,34 @@ $('btn-log-copy').addEventListener('click', async () => {
   }
   window.setTimeout(() => { button.textContent = '복사' }, 1_400)
 })
+
+/** 클립보드에 넣는다. 권한이 없거나 오래된 브라우저면 숨은 글상자를 골라 복사한다 */
+async function copyText(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true } catch { /* 아래로 */ }
+  try {
+    const box = document.createElement('textarea')
+    box.value = text
+    box.setAttribute('readonly', '')
+    box.style.cssText = 'position:fixed;left:0;top:0;opacity:0'
+    document.body.append(box)
+    box.select()
+    box.setSelectionRange(0, text.length)
+    const ok = document.execCommand('copy')
+    box.remove()
+    return ok
+  } catch { return false }
+}
+
+// '운동 로그 복사' — 방금(또는 가장 최근에) 탄 운동의 기기 값·화면 값 기록. 요약 화면과 진단 패널에 하나씩 있다
+for (const id of ['btn-sum-log', 'btn-ride-log-copy']) {
+  $(id).addEventListener('click', async () => {
+    const button = $<HTMLButtonElement>(id)
+    const label = button.textContent
+    const text = rideLog.active ? rideLog.text() : loadRideLogs(localStorage)[0]?.text
+    button.textContent = !text ? '운동 로그 없음' : await copyText(text) ? '복사됨 — 채팅에 붙여넣기' : '복사 실패'
+    window.setTimeout(() => { button.textContent = label }, 1_800)
+  })
+}
 
 $('btn-log-clear').addEventListener('click', () => {
   bleLog.length = 0
@@ -472,6 +547,7 @@ async function connectBle(scanMode: BleScanMode) {
     await src.connect(scanMode)
     source = src
     devicePaceDistrusted = false
+    devicePaceScale = null
     $('simctl').classList.remove('on')
     $('ble-log-panel').hidden = true
     goCourseSelect()
@@ -496,10 +572,12 @@ $('btn-ble').addEventListener('click', () => void connectBle(isIPad ? 'all' : 'f
 $('btn-ble-all').addEventListener('click', () => void connectBle('all'))
 
 $('btn-sim').addEventListener('click', async () => {
-  const src = new MockSource()
+  // 개발용: `?simquirk=excider`면 페이스 눈금이 거리와 다른 콘솔을 흉내 낸다
+  const src = new MockSource(new URLSearchParams(location.search).get('simquirk') === 'excider' ? 'excider' : null)
   await src.connect()
   source = src
   devicePaceDistrusted = false
+  devicePaceScale = null
   $('simctl').classList.add('on')
   goCourseSelect()
 })
@@ -689,7 +767,7 @@ function renderTiers() {
     b.addEventListener('click', () => { selectedTier = t; saveTier(t.id); renderTiers(); renderCourses(); setGarageTier(t.id); renderArcadeSelect(selectHooks) })
     el.appendChild(b)
   }
-  $('tier-hint').textContent = selectedTier.hint
+  $('tier-hint').textContent = scaledDeviceHint() ?? selectedTier.hint
 }
 
 /** 이 코스에 지난 기록이 있으면 카드에 보여준다 — 달리는 동안 '내 최고' 칩이 이 기록과 견준다는 신호이기도 하다 */
@@ -716,7 +794,8 @@ function renderCourses() {
     const grid = document.createElement('div')
     grid.className = 'course-grid'
     for (const c of group.courses) {
-      const dist = projectedDistance(c, selectedTier.split)
+      const plan = racePlan()
+      const dist = projectedDistance(c, plan.base) * plan.scale
       const b = document.createElement('button')
       b.className = `course ${group.tone}` + (c.id === selectedCourse.id ? ' sel' : '')
       b.innerHTML = `
@@ -858,6 +937,8 @@ let lastPaceDistrusted = false
  * 안 물려주면 페이스가 틀린 기기는 매 레이스 처음 6~10초를 엉터리 페이스로 시작한다. 기기를 다시 연결하면 지운다.
  */
 let devicePaceDistrusted = false
+/** 눈금 판정이 바뀐 순간을 진단 로그에 한 번만 남기기 위한 직전 값 */
+let lastPaceScaled = false
 /** 재미 요소 층에서 예외가 났을 때 세션당 한 번만 기록하고 끄기 위한 표시 */
 let arcadeErrorLogged = false
 
@@ -939,6 +1020,45 @@ $('extend-no').addEventListener('click', () => {
 window.addEventListener('resize', () => { view?.resize(); if (view) hud.resize() })
 window.addEventListener('orientationchange', () => setTimeout(() => { view?.resize(); if (view) hud.resize() }, 150))
 
+// ── 운동 로그 (diag/rideLog.ts) ─────────────────────────────
+function rideWall(): number { return (performance.now() - rideLogStartedAt) / 1000 }
+function saveRideLog() {
+  if (!rideLog.active) return
+  try { storeRideLog(localStorage, { id: rideLog.id, text: rideLog.text() }) } catch { /* 저장소 미지원 */ }
+}
+function startRideLog(s: Session, plan: { base: number; scale: number; measure: boolean }) {
+  rideLogStartedAt = performance.now()
+  nextRideLogSaveAt = 20
+  slowFrames = 0
+  rideLog.start(new Date().toISOString(), {
+    build: BUILD, ua: navigator.userAgent,
+    device: source?.name, sim: source instanceof MockSource,
+    course: s.course.id, tier: selectedTier.id, mode: s.mode, duration: s.durationSec,
+    base: plan.base, presetScale: plan.scale, autoPaceAt: s.autoPaceAt, follow: s.followPace,
+    history: loadHistory().length, muted: metronome.isMuted, audio: metronome.audioNodes?.ctx.state ?? 'none',
+    viewport: `${window.innerWidth}x${window.innerHeight}`,
+  })
+}
+function tickRideLog(s: Session, m: Metrics) {
+  if (!rideLog.active) return
+  const wall = rideWall()
+  rideLog.tick({
+    wall, t: m.elapsed, phase: m.stalled ? `stall-${m.stallReason ?? ''}` : s.phase, raw: s.lastRaw,
+    split: m.split, target: m.targetSplit, avg: m.avgSplit, distance: m.distance, gap: m.gap,
+    spm: m.spm, power: m.power, hr: m.heartRate ?? null, source: m.speedSource, scale: m.paceScale,
+  })
+  if (wall >= nextRideLogSaveAt) {
+    nextRideLogSaveAt = wall + 20
+    rideLog.event(wall, 'state', `audio=${metronome.audioNodes?.ctx.state ?? 'none'} muted=${metronome.isMuted} visible=${document.visibilityState} slowFrames=${slowFrames} base=${s.baseSplit} K=${m.paceScale.toFixed(3)} strokes=${m.strokeCount}`)
+    slowFrames = 0
+    saveRideLog()
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  rideLog.event(rideWall(), 'visibility', document.visibilityState)
+  if (document.visibilityState === 'hidden') saveRideLog()
+})
+
 async function startRace() {
   if (!source) return
   // 첫 await 전에 호출되어야 iPad가 Web Audio를 사용자 제스처로 인정한다.
@@ -952,8 +1072,9 @@ async function startRace() {
   // 오늘의 도전은 날짜가 seed라 상어·파워 구간·백조·날씨까지 모두 같은 레이스다.
   const daily = activeDaily({ courseId: selectedCourse.id, tierId: selectedTier.id, mode: selectedMode })
   const weatherSeed = new URLSearchParams(location.search).get('weather') ?? daily?.seed ?? null
+  const plan = racePlan()
   session = new Session(
-    selectedCourse, selectedTier.split, ghost,
+    selectedCourse, plan.base, ghost,
     weatherSeed ? `${selectedCourse.id}:${weatherSeed}` : undefined, selectedMode,
   )
   nextRaceUploadAt = 90
@@ -969,10 +1090,12 @@ async function startRace() {
   if (knownHr) session.setExternalHeartRate(knownHr.bpm, knownHr.at)
   if (devicePaceDistrusted) session.presetPaceDistrust(true)
   lastPaceDistrusted = devicePaceDistrusted
+  if (plan.scale !== 1) session.presetPaceScale(plan.scale)
+  lastPaceScaled = plan.scale !== 1
   // 맞춤인데 참고할 기록이 없거나, 있어도 화면 페이스로 잰 기록이 아니면(예전 빌드의 기록) 달리면서 잰다 —
   // 출발 1분 30초에 내 페이스로 기준을 잡는다
   const autoSelected = selectedTier.id === AUTO_TIER_ID
-  session.autoPaceAt = autoSelected && !personalPace(loadHistory())?.measured ? AUTO_PACE_AT_SEC : null
+  session.autoPaceAt = plan.measure ? AUTO_PACE_AT_SEC : null
   // 맞춤(클래식)에서는 페이스 보트가 스스로 따라온다. 상어·추월에는 페이스 보트가 없다
   session.followPace = autoSelected && selectedMode === 'classic'
   syncPaceButtons()
@@ -995,7 +1118,8 @@ async function startRace() {
   feedbackModal.reset()
   $('ble-race-alert').classList.remove('on')
   racePath = createCoursePath(selectedCourse.id)
-  raceTotal = projectedDistance(selectedCourse, selectedTier.split)
+  raceTotal = session.projectedTotal()
+  startRideLog(session, plan)
   show('screen-race')
   // 코스 띠는 폭을 재서 그리므로 화면이 보인 뒤에 만든다
   hud.start(selectedCourse, racePath, raceTotal, ghost !== null, selectedMode)
@@ -1125,7 +1249,8 @@ function syncPaceButtons() {
 function adjustBaseSplit(delta: number) {
   if (!session || session.phase === 'finished') return
   const before = session.baseSplit
-  const applied = session.setBaseSplit(before + delta)
+  // 한 번에 5초 — 목표가 4:00보다 느린 기기에서는 눈금만큼 크게 (8:00이면 40초)
+  const applied = session.setBaseSplit(before + delta * paceUnit(before))
   syncPaceButtons()
   if (applied === before) return
   raceTotal = session.projectedTotal()
@@ -1143,7 +1268,9 @@ function applyPaceSync(r: PaceSync) {
   const target = `목표 ${formatSplitShort(r.base)}/500m`
   const side = '지금부터 나란히 갑니다'
   // 상어·추월에는 페이스 보트가 없다 — 바뀐 것은 목표 페이스(상어·라이벌의 속도 기준)뿐이다
-  const [title, sub] = session.mode !== 'classic'
+  const [title, sub] = r.kind === 'scale'
+    ? ['목표를 로잉머신 페이스에 맞췄어요', `${target} · 로잉머신 화면과 같은 페이스로 봅니다`]
+    : session.mode !== 'classic'
     ? ['목표 페이스를 내 페이스에 맞췄어요', target]
     : r.kind === 'calibrate'
       ? ['페이스 보트를 내 페이스에 맞췄어요', `${target} · ${side}`]
@@ -1156,7 +1283,7 @@ function applyPaceSync(r: PaceSync) {
             : ['페이스 보트가 기다려 줬어요', `${target} · ${side}`]
   showModeToast(title, sub, 'win')
   appendBleLog({
-    at: Date.now(), level: 'info', code: r.kind === 'calibrate' ? 'pace.auto' : r.kind === 'follow' ? 'pace.follow' : 'pace.sync',
+    at: Date.now(), level: 'info', code: r.kind === 'scale' ? 'pace.scale-guard' : r.kind === 'calibrate' ? 'pace.auto' : r.kind === 'follow' ? 'pace.follow' : 'pace.sync',
     message: `base=${r.base}s measured=${r.split === null ? '-' : `${r.split.toFixed(1)}s`} gap=${r.gap.toFixed(0)}m t=${session.elapsed.toFixed(0)}`,
   }, true)
 }
@@ -1202,6 +1329,7 @@ function frame(now: number) {
 
 function frameBody(now: number) {
   const realDt = Math.min(SESSION_MAX_GAP, Math.max(0, (now - last) / 1000))
+  if (realDt > 0.25) slowFrames++
   // 애니메이션은 튀지 않게 0.1초로 자른다
   const dt = Math.min(0.1, realDt)
   last = now
@@ -1391,6 +1519,27 @@ function updateHud(dt: number) {
     })
   }
 
+  // 기기의 페이스와 거리가 다른 자라고 판정한 순간 (페이스는 기기 값 그대로 보이고, 보트·결승선만 배율로 맞춘다)
+  if (m.paceScaled !== lastPaceScaled) {
+    lastPaceScaled = m.paceScaled
+    const raw = session.lastRaw
+    appendBleLog({
+      at: Date.now(), level: 'info',
+      code: m.paceScaled ? 'pace.scaled' : 'pace.unscaled',
+      message: m.paceScaled
+        ? `기기 페이스와 거리의 눈금이 달라(${m.paceScale.toFixed(2)}배) 페이스는 기기 값 그대로 보이고 거리 비교만 배율로 맞춥니다.`
+        : '기기 페이스가 다시 거리와 맞습니다.',
+      detail: raw ? describeRowerData(raw) : undefined,
+    }, true)
+  }
+  if (session.phase === 'running' && m.elapsed > 30) devicePaceScale = m.paceScale
+  // 배율은 타는 동안 조금씩 다듬어진다 — 결승선(예상 완주 거리)이 0.5% 넘게 달라지면 따라 옮긴다
+  if (m.paceScaled) {
+    const total = session.projectedTotal()
+    if (Math.abs(total - raceTotal) > raceTotal * 0.005) { raceTotal = total; hud.setTotal(raceTotal) }
+  }
+  tickRideLog(session, m)
+
   // 구간이 바뀌면 소리로 알린다 — 화면을 안 봐도 되게
   if (lastStepLabel !== null && m.step.label !== lastStepLabel) {
     cues.segment(m.step.label, m.intensity > lastStepIntensity)
@@ -1550,6 +1699,7 @@ function showSummary() {
       completed,
       curve: thinCurve(baseTrack),
     }
+    if (source) rec.device = source.name
     if (extra) rec.extra = extra
     // 화면 페이스의 평균 — 다음 '맞춤' 페이스의 재료 (game/personalPace.ts)
     const lastRow = baseTrack[baseTrack.length - 1]
@@ -1615,10 +1765,14 @@ function showSummary() {
 
   const avgSpeed = m.elapsed > 0 ? (m.distance / m.elapsed) * 3.6 : 0
   const splitDelta = isFinite(m.avgSplit) && m.distance > 50 ? deltaChipHtml(m.avgSplit - s.baseSplit, 's', '목표 대비', false) : ''
+  // 페이스와 거리의 눈금이 다른 기기에서는 거리로 낸 평균 속도가 페이스와 다른 이야기를 한다 — 그 자리에 가장 빨랐던 30초의 페이스를 적는다
+  const bestSplit = Math.min(...thinCurve(baseTrack, 30).map(p => p.split).filter(v => isFinite(v) && v > 0))
   const cells: [string, string, string?][] = [
     ['시간', extra ? `${formatClock(final.elapsed)}<span>연장 포함</span>` : formatClock(m.elapsed)],
     ['평균 스플릿', `${formatSplit(m.avgSplit)}<span>/500m</span>`, splitDelta],
-    ['평균 속도', `${avgSpeed.toFixed(1)}<span>km/h</span>`],
+    m.paceScaled && isFinite(bestSplit)
+      ? ['최고 페이스', `${formatSplit(bestSplit)}<span>/500m</span>`]
+      : ['평균 속도', `${avgSpeed.toFixed(1)}<span>km/h</span>`],
     ['평균 SPM', avgSpm.toFixed(1)],
     ['평균 파워', `${Math.round(avgPow)}<span>W</span>`],
     ['스트로크', String(m.strokeCount)],
@@ -1628,6 +1782,8 @@ function showSummary() {
     .join('')
 
   // 끝난 세션의 궤적을 통째로 보낸다 (세션은 위에서 내려놓았으므로 넘겨준다)
+  rideLog.event(rideWall(), completed ? 'finished' : 'quit', `elapsed=${m.elapsed.toFixed(0)} dist=${m.distance.toFixed(0)} avg=${isFinite(m.avgSplit) ? m.avgSplit.toFixed(1) : '-'} strokes=${m.strokeCount} K=${m.paceScale.toFixed(3)}`)
+  saveRideLog()
   void uploadBleLog(completed ? 'finished' : 'quit', true, s)
   // 코인 내역·콤보·체크포인트·순위표 올리기·친구 고스트 링크
   renderArcadeSummary($('sum-arcade'), arc, { record: savedRecord, completed, build: BUILD })

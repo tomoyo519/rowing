@@ -46,28 +46,34 @@ function started(course = steady, baseSplit = 135) {
 }
 
 describe('기기 페이스와 거리가 어긋날 때', () => {
-  it('페이스를 0.1초 단위로 보내는 기기: 처음엔 스플릿이 비지만 곧 거리로 잰 값으로 바뀐다', () => {
+  it('페이스가 거리와 4배 어긋나는 기기: 화면 페이스는 기기 값 그대로고, 거리 비교만 배율로 맞춘다', () => {
     const { s, clock } = started()
-    // 2:05/500m로 젓는데 기기는 1250을 보낸다 — 범위(60~3000) 안이라 그럴듯해 보이지만 20:50/500m다
-    row(s, clock, 3, 4.0, split => Math.round(split * 10))
-    expect(s.metrics().paceDistrusted).toBe(false)
-    expect(s.metrics().split).toBeGreaterThan(600)   // 이 상태로는 HUD가 '--:--'다
+    // 거리로는 2:05/500m인데 기기는 8:20을 보낸다 — 로잉머신 화면에 적힌 숫자가 이것이다
+    row(s, clock, 3, 4.0, split => Math.round(split * 4))
+    expect(s.metrics().paceScaled).toBe(false)
+    expect(s.metrics().split).toBeCloseTo(500, 0)
 
-    row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 3, 4.0, split => Math.round(split * 10))
+    row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 3, 4.0, split => Math.round(split * 4))
     const m = s.metrics()
-    expect(m.paceDistrusted).toBe(true)
-    expect(m.speedSource).toBe('distance')
-    expect(m.split).toBeGreaterThan(115)
-    expect(m.split).toBeLessThan(135)
+    expect(m.paceScaled).toBe(true)
+    expect(m.paceDistrusted).toBe(false)
+    expect(m.speedSource).toBe('pace')
+    expect(m.split).toBeCloseTo(500, 0)
+    expect(m.paceScale).toBeGreaterThan(3.6)
+    expect(m.paceScale).toBeLessThan(4.4)
+    // 물 위의 보트는 거리로 잰 속도로 간다 (화면 페이스로 가면 1m/s로 기어간다)
+    expect(m.worldSpeed).toBeGreaterThan(3.5)
+    expect(m.speed).toBeCloseTo(1, 1)
   })
 
-  it('페이스를 1km 기준으로 보내는 기기(2배)도 거리로 바로잡는다', () => {
+  it('페이스를 1km 기준으로 보내는 기기(2배)도 기기 값 그대로 보인다', () => {
     const { s, clock } = started()
     row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0, split => Math.round(split * 2))
     const m = s.metrics()
-    expect(m.paceDistrusted).toBe(true)
-    expect(m.split).toBeGreaterThan(115)
-    expect(m.split).toBeLessThan(135)
+    expect(m.paceScaled).toBe(true)
+    expect(m.split).toBeCloseTo(250, 0)
+    expect(m.paceScale).toBeGreaterThan(1.8)
+    expect(m.paceScale).toBeLessThan(2.2)
   })
 
   it('파워로 환산한 속도가 거리와 몇 배 어긋나는 기기도 거리를 쓴다', () => {
@@ -115,25 +121,25 @@ describe('기기 페이스와 거리가 어긋날 때', () => {
     expect(s.metrics().paceDistrusted).toBe(false)
   })
 
-  it('불신 뒤에는 페이스가 거리와 1분 동안 딱 붙어 있어야 되돌린다 — 잠깐 맞는 것으로는 안 된다', () => {
+  it('눈금이 다르다고 본 뒤에는 페이스가 거리와 1분 동안 딱 붙어 있어야 되돌린다 — 잠깐 맞는 것으로는 안 된다', () => {
     const { s, clock } = started()
-    row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0, split => Math.round(split * 10))
-    expect(s.metrics().paceDistrusted).toBe(true)
-    // 예전 규칙(6초)이면 여기서 되돌렸다 — 엉뚱한 값이 실제 페이스를 스쳐 지나가는 동안 다시 믿어 버린다
+    row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0, split => Math.round(split * 4))
+    expect(s.metrics().paceScaled).toBe(true)
     row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0)
-    expect(s.metrics().paceDistrusted).toBe(true)
+    expect(s.metrics().paceScaled).toBe(true)
     row(s, clock, PACE_RETRUST_AFTER_MS / 1000, 4.0)
-    expect(s.metrics().paceDistrusted).toBe(false)
+    expect(s.metrics().paceScaled).toBe(false)
+    expect(s.metrics().paceScale).toBe(1)
     expect(s.metrics().speedSource).toBe('pace')
   })
 
-  it('버린 페이스가 거리와 15% 어긋난 채로는 아무리 오래 가도 되돌리지 않는다', () => {
+  it('페이스가 거리와 15% 어긋난 채로는 아무리 오래 가도 되돌리지 않는다', () => {
     const { s, clock } = started()
-    row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0, split => Math.round(split * 10))
-    expect(s.metrics().paceDistrusted).toBe(true)
+    row(s, clock, PACE_DISTRUST_AFTER_MS / 1000 + 6, 4.0, split => Math.round(split * 4))
+    expect(s.metrics().paceScaled).toBe(true)
     row(s, clock, 3 * PACE_RETRUST_AFTER_MS / 1000, 4.0, split => Math.round(split * 1.15))
-    expect(s.metrics().paceDistrusted).toBe(true)
-    expect(s.metrics().speedSource).toBe('distance')
+    expect(s.metrics().paceScaled).toBe(true)
+    expect(s.metrics().speedSource).toBe('pace')
   })
 
   it('페이스도 파워도 안 주는 기기는 거리로 잰 속도를 쓰고 그렇게 표시한다', () => {
@@ -254,33 +260,48 @@ describe('페이스 보트는 화면 페이스를 따른다', () => {
 })
 
 describe('페이스를 못 믿는 기기와 페이스 보트', () => {
-  it('불신 판정이 나는 순간, 그때까지 엉터리 페이스로 잃은 리드를 기기 거리 기준으로 되돌린다', () => {
-    // 페이스를 0.1초 단위로 보내는 기기(10배 느리게 읽힌다)로 목표 2:15를 정확히 젓는다.
-    // 판정 전 6~10초 동안 화면 속도는 거의 0이라 페이스 보트가 30m쯤 앞서 버린다 — 판정이 나면 그 손해가 사라져야 한다.
+  it('고정 목표(2:15)로 출발했는데 기기 페이스가 9:00대면, 10초쯤에 목표를 기기 페이스로 옮기고 페이스 보트를 옆에 둔다', () => {
+    // 거리로는 2:15인데 기기는 9:00을 보낸다. 목표 2:15는 이 화면에서 영영 닿을 수 없는 숫자다 —
+    // 그대로 두면 막대는 끝에 붙고 페이스 보트는 수평선 너머로 간다.
     const { s, clock } = started(steady, 135)
     const v = 500 / 135
-    row(s, clock, 30, v, split => Math.round(split * 10))
+    row(s, clock, 30, v, split => Math.round(split * 4))
     const m = s.metrics()
-    expect(m.paceDistrusted).toBe(true)
-    expect(m.speedSource).toBe('distance')
-    expect(Math.abs(m.split - 135)).toBeLessThan(6)
-    // 실제로 목표대로 저었으니 페이스 보트는 옆에 있어야 한다 (되돌리지 않으면 −20m 아래)
-    expect(Math.abs(m.gap)).toBeLessThan(6)
-    expect(Math.abs(s.speedDistance - m.distance)).toBeLessThan(6)
+    expect(m.paceScaled).toBe(true)
+    expect(m.split).toBeCloseTo(540, 0)
+    expect(Math.abs(m.baseSplit - 540)).toBeLessThan(12)
+    expect(m.paceUnit).toBe(4)
+    expect(Math.abs(m.gap)).toBeLessThan(8)
+    expect(s.takePaceSync()).toMatchObject({ kind: 'scale' })
+    // 한 번만 — 그 뒤로는 내가 느려져도 목표를 따라 옮기지 않는다
+    row(s, clock, 30, v * 0.5, split => Math.round(split * 4))
+    expect(s.takePaceSync()).toBeNull()
+    expect(Math.abs(s.metrics().baseSplit - 540)).toBeLessThan(12)
   })
 
-  it('앞선 레이스의 불신 판정을 물려받으면 첫 초부터 거리로 잰 속도를 쓴다', () => {
-    const { s, clock } = started(steady, 135)
-    s.presetPaceDistrust(true)
+  it('앞선 레이스에서 잰 배율을 물려받으면 첫 초부터 페이스 보트가 옆에 있고 목표도 그대로다', () => {
+    const { s, clock } = started(steady, 540)
+    s.presetPaceScale(4)
     const v = 500 / 135
-    row(s, clock, 12, v, split => Math.round(split * 10))
+    row(s, clock, 30, v, split => Math.round(split * 4))
     const m = s.metrics()
-    expect(m.paceDistrusted).toBe(true)
-    expect(m.speedSource).toBe('distance')
-    expect(Math.abs(m.split - 135)).toBeLessThan(8)
-    // 창이 차기 전 1~2초의 손해만 남는다
+    expect(m.paceScaled).toBe(true)
+    expect(m.baseSplit).toBe(540)
+    expect(m.split).toBeCloseTo(540, 0)
     expect(m.gap).toBeGreaterThan(-8)
     expect(m.gap).toBeLessThan(3)
+    expect(s.takePaceSync()).toBeNull()
+    // 결승선(예상 완주 거리)은 물 위의 거리다 — 화면 페이스 9:00으로 30분이면 1.67km가 아니라 그 4배쯤이다
+    expect(s.projectedTotal()).toBeGreaterThan(projectedDistance(steady, 540) * 3.6)
+    expect(s.projectedTotal()).toBeLessThan(projectedDistance(steady, 540) * 4.4)
+  })
+
+  it('페이스를 보내는 기기는 예전의 불신 판정을 물려받아도 기기 페이스를 그대로 보인다', () => {
+    const { s, clock } = started(steady, 135)
+    s.presetPaceDistrust(true)
+    row(s, clock, 12, 500 / 135, split => Math.round(split * 4))
+    expect(s.metrics().speedSource).toBe('pace')
+    expect(s.metrics().split).toBeCloseTo(540, 0)
   })
 
   it('물려받은 불신도 페이스가 거리와 1분 동안 붙어 있으면 되돌린다', () => {

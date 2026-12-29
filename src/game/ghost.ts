@@ -1,4 +1,5 @@
 import { personalBest, type SessionRecord } from './history'
+import { SPLIT_DISPLAY_MAX } from './physics'
 
 /**
  * 지난 기록을 시간축으로 되살린 고스트 — 달리는 동안 "그때의 나"와 몇 m 차이인지 견준다.
@@ -55,7 +56,7 @@ export class GhostTrack {
 
 function build(record: SessionRecord, totalTime: number, totalDistance: number) {
   const pts = (record.curve ?? [])
-    .filter(p => Number.isFinite(p.t) && Number.isFinite(p.split) && p.split > 0 && p.split < 600)
+    .filter(p => Number.isFinite(p.t) && Number.isFinite(p.split) && p.split > 0 && p.split <= SPLIT_DISPLAY_MAX)
     .sort((a, b) => a.t - b.t)
 
   // 곡선이 없거나 너무 짧으면 평균 속도로 균등하게 달린 것으로 본다
