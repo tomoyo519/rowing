@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { COURSES } from '../game/courses'
-import { PACE_LANE_OFFSET, PLAYER_LANE_OFFSET } from '../game/coursePath'
+import { COURSES, VENUES } from '../game/courses'
+import { FLEET_LANE_OFFSETS, localPathPoint, PACE_LANE_OFFSET, PLAYER_LANE_OFFSET } from '../game/coursePath'
 import { DIMS } from './rig'
 import { createSceneryLayout, shoreHeightAt, SHORELINE_INSET, World, wrappedLoopX } from './world'
 
@@ -297,6 +297,77 @@ describe('강변 배경 배치', () => {
       16,
     )
     expect(ray.intersectObject(bridge, true)).toHaveLength(0)
+    world.dispose()
+  })
+
+  // 물 위와 물가의 소품. 땅 위의 것(집·나무·동물)은 레인에 닿지 않으니 그대로 남아야 한다
+  const WATERSIDE = ['scenery:floe', 'scenery:duck', 'scenery:swan', 'scenery:jetty', 'scenery:rowboat']
+  const scenery = (world: World) => {
+    const list: THREE.Object3D[] = []
+    world.scene.traverse(node => { if (node.name.startsWith('scenery:')) list.push(node) })
+    return list
+  }
+
+  it('레가타: 어느 장소에서도 네 레인의 노가 닿는 폭에 물가 소품이 들지 않는다', () => {
+    const lanes = [PLAYER_LANE_OFFSET, ...FLEET_LANE_OFFSETS]
+    const course = COURSES[0]!
+    const point = new THREE.Vector3()
+    /** 보이는 소품 가운데 어느 레인의 노 폭에든 들어온 것의 이름. 물가 소품을 강에 놓인 그대로(update 뒤) 잰다 */
+    const inLanes = (world: World, distance: number, path: Parameters<typeof localPathPoint>[0]) => {
+      const hits = new Set<string>()
+      for (const node of scenery(world)) {
+        if (!node.visible || !WATERSIDE.includes(node.name)) continue
+        // 소품이 선 자리의 레인 방향으로 재야 굽은 강에서도 맞다 — 소품 둘레 4m의 레인 중심선까지의 거리를 본다
+        const near = lanes.flatMap(lane => {
+          const pts: { x: number; z: number }[] = []
+          for (let a = node.position.x - 4; a <= node.position.x + 4; a += 0.25) pts.push(localPathPoint(path, distance, a, lane, PLAYER_LANE_OFFSET))
+          return pts
+        })
+        node.traverse(child => {
+          if (!(child instanceof THREE.Mesh)) return
+          const at = child.geometry.getAttribute('position')
+          for (let i = 0; i < at.count; i++) {
+            point.fromBufferAttribute(at, i).applyMatrix4(child.matrixWorld)
+            // 0.1m는 굽은 강에서 곧은 소품이 휘는 만큼의 여유
+            if (near.some(p => Math.hypot(p.x - point.x, p.z - point.z) < DIMS.oarReach - 0.1)) { hits.add(node.name); return }
+          }
+        })
+      }
+      return hits
+    }
+    let floes = 0
+    for (const venue of VENUES) {
+      const at = { ...course, venue }
+      const plain = new World(at)
+      const cleared = new World(at)
+      const hidden = cleared.keepLanesClear(lanes, DIMS.oarReach)
+      const path = (cleared as unknown as { path: Parameters<typeof localPathPoint>[0] }).path
+      const before = new Set<string>()
+      for (const [time, distance] of [[3, 0], [40, 137], [95, 410]] as const) {
+        for (const world of [plain, cleared]) { world.update(time, time, distance, 6000, 0); world.scene.updateMatrixWorld(true) }
+        for (const name of inLanes(plain, distance, path)) before.add(name)
+        expect([...inLanes(cleared, distance, path)], `${venue.id} ${distance}m`).toEqual([])
+      }
+      // 숨기지 않으면 실제로 걸린다 — 그래서 숨긴다
+      expect(before.size, venue.id).toBeGreaterThan(0)
+      if (before.has('scenery:floe')) floes++
+      const gone = scenery(cleared).filter(n => WATERSIDE.includes(n.name) && !n.visible)
+      expect(gone.length, venue.id).toBe(hidden)
+      // 땅 위의 소품은 그대로다
+      const land = (w: World) => scenery(w).filter(n => !WATERSIDE.includes(n.name) && n.visible).length
+      expect(land(cleared), venue.id).toBe(land(plain))
+      plain.dispose(); cleared.dispose()
+    }
+    expect(floes).toBe(1)
+  })
+
+  it('레가타에서 숨긴 오리는 울지 않는다', () => {
+    const world = new World(COURSES[0]!)
+    world.update(3, 3, 40, 6000, 0)
+    expect(world.getAmbientPresence().duck.distance).toBeLessThan(200)
+    world.keepLanesClear([PLAYER_LANE_OFFSET, ...FLEET_LANE_OFFSETS], DIMS.oarReach)
+    world.update(4, 4, 44, 6000, 0)
+    expect(world.getAmbientPresence().duck.distance).toBe(Number.POSITIVE_INFINITY)
     world.dispose()
   })
 })

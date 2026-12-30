@@ -21,7 +21,7 @@ import type { Pose } from '../game/stroke'
  */
 
 // ── 치수 (m) ────────────────────────────────────────────────
-export const DIMS = { get lockY() { return LOCK.y }, get outboard() { return OUTBOARD }, get inboard() { return INBOARD } }
+export const DIMS = { get lockY() { return LOCK.y }, get outboard() { return OUTBOARD }, get inboard() { return INBOARD }, /** 배 중심에서 노 끝까지 (m) */ get oarReach() { return LOCK.z + OUTBOARD } }
 /**
  * 엉덩이 **관절**의 높이. 시트 상판이 아니라 골반 안쪽 관절이다.
  * 예전엔 0.24로 발(0.20)보다 4cm밖에 높지 않아, 89cm짜리 다리를 32cm 간격에 접느라

@@ -62,6 +62,8 @@ const CROWD_SPAN_MIN = 620
 const CROWD_SPAN_JITTER = 360
 const DUCK_COUNT = 4
 const SWAN_COUNT = 2
+/** 오리·백조·유빙이 물 위에서 좌우로 떠다니는 폭 (m) */
+const AFLOAT_SWAY = 0.24
 const CLOUD_COUNT = 7
 const PROP_COUNT = 18
 const BUSH_COUNT = 30
@@ -1909,6 +1911,35 @@ export class World {
     }
   }
 
+  /**
+   * 레인마다 노가 닿는 폭 안에 들어오는 물가 소품(유빙·잔교·나룻배·오리·백조)을 숨긴다.
+   * 레가타는 배가 넷이라 바깥 레인이 물가까지 가서, 그대로 두면 보트와 노가 소품을 뚫고 지나간다.
+   * 종류로 고르지 않고 실제 모델의 폭을 재서 고른다 — 장소와 배치(seed)마다 들어오는 것이 다르다.
+   * 숨긴 것은 목록에서도 빼서, 보이지 않는 오리가 울지 않게 한다. (장면에는 남아 있어 dispose()가 함께 치운다)
+   * @param lanes 강 중심에서 레인까지의 거리 (m)
+   * @param reach 레인 중심에서 노 끝까지 (m)
+   * @returns 숨긴 소품 수
+   */
+  keepLanesClear(lanes: readonly number[], reach: number): number {
+    const box = new THREE.Box3()
+    /** 소품이 레인에 걸리지 않는지. sway는 좌우로 떠다니는 폭 (m) */
+    const clear = (node: LoopObject, sway: number) => {
+      node.obj.position.z = node.baseZ
+      node.obj.rotation.y = node.baseYaw
+      box.setFromObject(node.obj, true)
+      return !lanes.some(lane => box.min.z - sway < lane + reach && box.max.z + sway > lane - reach)
+    }
+    const keep = (nodes: LoopObject[], sway: number) => nodes.filter(node => {
+      if (clear(node, sway)) return true
+      node.obj.visible = false
+      return false
+    })
+    const before = this.ducks.length + this.bankProps.length
+    this.ducks = keep(this.ducks, AFLOAT_SWAY)
+    this.bankProps = keep(this.bankProps, 0)
+    return before - this.ducks.length - this.bankProps.length
+  }
+
   updateEnvironment(renderer: THREE.WebGLRenderer) {
     const s = this.weather.state
     const key = `${s.from}:${s.to}:${s.mix.toFixed(1)}:${s.rainbow.toFixed(1)}`
@@ -3108,7 +3139,7 @@ export class World {
       const along = wrappedLoopX(
         node.baseX, distance - animationTimeSec * drift, node.span, -72,
       )
-      const lateral = node.baseZ + Math.sin(animationTimeSec * 0.55 + node.phase) * 0.24
+      const lateral = node.baseZ + Math.sin(animationTimeSec * 0.55 + node.phase) * AFLOAT_SWAY
       const relative = localPathPoint(
         this.path, distance, along, lateral, PLAYER_LANE_OFFSET,
       )

@@ -8,7 +8,7 @@ import { World, type AmbientPresence } from './world'
 import { markReflective, PlanarReflection } from './reflection'
 import { initialQuality, QUALITY_PRESETS, QualityGovernor, type QualitySettings, type QualityTier } from './quality'
 import { applyAnisotropy } from './textures'
-import { Rig, COLORS_PLAYER, COLORS_PACE, COLORS_RIVALS, type RigBody, type RigColors } from './rig'
+import { DIMS, Rig, COLORS_PLAYER, COLORS_PACE, COLORS_RIVALS, type RigBody, type RigColors } from './rig'
 import { Shark } from './shark'
 import { splitToSpeed } from '../game/physics'
 import { StrokeEngine } from '../game/stroke'
@@ -344,6 +344,8 @@ export class View {
         this.rivalSpeeds.push(0)
       }
     } else if (session.mode === 'regatta') {
+      // 바깥 레인은 물가까지 간다 — 노가 닿는 폭에 드는 유빙·잔교·나룻배·오리는 숨긴다
+      this.world.keepLanesClear([PLAYER_LANE_OFFSET, ...FLEET_LANE_OFFSETS], DIMS.oarReach)
       // 세 척이 출발선부터 나란히 선다. 젓는 위상을 서로 어긋나게 둬야 한 몸처럼 보이지 않는다
       for (let i = 0; i < FLEET_LANE_OFFSETS.length; i++) {
         const rig = new Rig(COLORS_FLEET[i % COLORS_FLEET.length]!, 1, 9.1 + i * 1.8, i === 1 ? 'female' : 'male')
