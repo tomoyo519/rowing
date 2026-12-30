@@ -650,23 +650,6 @@
   .fb-bar { height: 3px; background: rgba(255,255,255,.1); margin: 0 -22px; }
   .fb-bar i { display: block; height: 100%; background: var(--tone); opacity: .65; width: 100%; }
 
-  /* ── 10분 더 타실래요? ── 완주 순간 가운데 위에 뜬다. 한 손을 떼고 누를 수 있게 버튼이 크다. 3D 위라 블러는 쓰지 않는다 */
-  .extend { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-start; justify-content: center; pointer-events: none; padding: calc(var(--safe-t) + 128px) 20px 20px; }
-  .extend[hidden] { display: none; }
-  .extend-card {
-    pointer-events: auto; width: min(520px, 100%); padding: 20px 22px 14px; border-radius: 20px; text-align: center;
-    background: rgba(13,22,32,.95); border: 1px solid rgba(75,198,122,.5); border-top: 4px solid var(--st-ahead);
-    box-shadow: 0 24px 70px rgba(0,0,0,.55); animation: fb-in .3s cubic-bezier(.2,.9,.3,1);
-  }
-  .extend-title { font-size: 26px; font-weight: 800; letter-spacing: -.02em; color: var(--st-ahead-ink); }
-  .extend-sub { font-size: 19px; font-weight: 700; margin: 4px 0 14px; }
-  .extend-btns { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; }
-  .extend-btns .btn { padding: 20px 12px; font-size: 18px; }
-  .extend-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.1); overflow: hidden; margin: 14px 0 7px; }
-  .extend-bar i { display: block; height: 100%; background: var(--st-ahead); transform-origin: left; }
-  .extend-hint { font-size: 12px; color: var(--muted); min-height: 16px; }
-  @media (orientation: landscape) { .hud.split ~ .extend { padding-left: 50%; } }
-
   /* ── 연결 끊김 배너 ── */
   .linkbar {
     position: absolute; left: 50%; transform: translateX(-50%);
@@ -1657,19 +1640,6 @@
       <div class="fb-body" id="fb-body"></div>
       <div class="fb-stats" id="fb-stats"></div>
       <div class="fb-bar"><i id="fb-bar"></i></div>
-    </div>
-  </div>
-  <!-- 코스를 다 탔을 때: 10분 더 타실래요? (main.ts tickExtendPrompt) — 묻는 동안에도 레이스는 계속 돈다 -->
-  <div class="extend" id="extend-prompt" hidden>
-    <div class="extend-card" role="dialog" aria-labelledby="extend-title">
-      <div class="extend-title" id="extend-title">완주!</div>
-      <div class="extend-sub" id="extend-sub">10분 더 타실래요?</div>
-      <div class="extend-btns">
-        <button class="btn" id="extend-yes" type="button">10분 더 타기</button>
-        <button class="btn ghost" id="extend-no" type="button">여기서 끝내기</button>
-      </div>
-      <div class="extend-bar"><i id="extend-bar"></i></div>
-      <div class="extend-hint" id="extend-hint"></div>
     </div>
   </div>
   <div class="countdown" id="countdown" style="display:none">

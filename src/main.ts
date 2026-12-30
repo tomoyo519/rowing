@@ -1001,80 +1001,41 @@ let lastPaceScaled = false
 /** 재미 요소 층에서 예외가 났을 때 세션당 한 번만 기록하고 끄기 위한 표시 */
 let arcadeErrorLogged = false
 
-// ── "10분 더 타실래요?" ─────────────────────────────────────
-// 코스를 다 타면 바로 요약으로 넘기지 않고 묻는다. 묻는 동안에도 세션은 계속 달린다 — 사용자는 아직 젓고 있다.
+// ── 코스 끝: 알리고 이어 간다 ─────────────────────────────────
+// 코스를 다 타도 묻지 않는다 — "N분 완주!"만 알리고 세션을 10분씩 늘려 그대로 흘러간다. 끝내는 건 ✕(운동 종료)뿐이다.
 // 완주 순간의 지표를 따로 잡아 두므로(baseSnapshot) 코스 기록·개인 최고·고스트 비교는 연장과 섞이지 않는다.
 /** 한 번에 늘리는 시간 (초) */
 const EXTEND_SEC = 600
-/** 물어보고 기다리는 시간 (ms). 답이 없으면 끝낸다 — 자리를 떴을 수 있다 */
-const EXTEND_PROMPT_MS = 20_000
-/** 연장할 수 있는 횟수. 강둑을 그만큼(20분)만 더 깔아 둔다 (world.ts maxStation) */
+/** 늘릴 수 있는 횟수. 강둑을 그만큼(20분)만 더 깔아 둔다 (world.ts maxStation) — 다 쓰면 그 끝에서 스스로 끝난다 */
 const EXTEND_MAX = 2
+/** 완주 알림이 떠 있는 시간 (ms) — 모드 알림보다 길게, 노를 젓다 고개를 들어도 보이게 */
+const FINISH_TOAST_MS = 6_000
 /** 코스를 완주한 순간의 지표와 그때까지의 궤적 길이 */
 let baseSnapshot: { m: Metrics; trackLength: number } | null = null
-/** 질문이 떠 있으면 닫힐 시각 (performance.now 기준 ms). 떠 있지 않으면 null */
-let extendDeadline: number | null = null
 
-function openExtendPrompt() {
+/** 끝에 닿았다 — 처음이면 완주를 잡아 알리고, 세션을 늘려 이어 간다 */
+function handleCourseEnd() {
   if (!session) return
   const minutes = Math.round(session.durationSec / 60)
-  // 처음 끝에 닿았을 때만 코스 완주로 잡는다. 연장을 마친 뒤 다시 물을 때는 그대로 둔다
+  // 처음 끝에 닿았을 때만 코스 완주로 잡는다. 늘어난 끝에 다시 닿으면 조용히 이어 간다
   if (!baseSnapshot) {
     baseSnapshot = { m: session.metrics(), trackLength: session.track.length }
     cues.finish()
-  } else {
-    coxVoice.sfx('good')
+    showModeToast(`${minutes}분 완주!`, '완주 기록은 그대로 남아요 · 여기부터는 보너스 · 끝내려면 ✕', 'win', FINISH_TOAST_MS)
   }
-  $('extend-title').textContent = session.extensions === 0 ? `${minutes}분 완주!` : `${minutes}분째 — 연장 완료!`
-  $('extend-sub').textContent = `${EXTEND_SEC / 60}분 더 타실래요?`
-  $('extend-prompt').hidden = false
-  extendDeadline = performance.now() + EXTEND_PROMPT_MS
-  // 막대가 20초에 걸쳐 줄어든다
-  const bar = $('extend-bar')
-  bar.style.transition = 'none'
-  bar.style.transform = 'scaleX(1)'
-  void bar.offsetWidth
-  bar.style.transition = `transform ${EXTEND_PROMPT_MS}ms linear`
-  bar.style.transform = 'scaleX(0)'
-}
-
-function closeExtendPrompt() {
-  extendDeadline = null
-  $('extend-prompt').hidden = true
-}
-
-/** 매 프레임: 질문을 띄우고, 남은 시간을 쓰고, 시간이 다 되면 끝낸다 */
-function tickExtendPrompt(now: number) {
-  if (!session) return
-  if (session.reachedEnd && extendDeadline === null) openExtendPrompt()
-  if (extendDeadline === null) return
-  const left = Math.max(0, Math.ceil((extendDeadline - now) / 1000))
-  const hint = `누르지 않으면 ${left}초 뒤 끝납니다 · 완주 기록은 그대로 남아요`
-  if ($('extend-hint').textContent !== hint) $('extend-hint').textContent = hint
-  if (now >= extendDeadline) {
-    closeExtendPrompt()
-    session.finish()
-  }
-}
-
-$('extend-yes').addEventListener('click', () => {
-  if (!session || extendDeadline === null) return
-  closeExtendPrompt()
   session.extend(EXTEND_SEC)
-  // 더는 연장할 수 없으면 다음 끝에서는 묻지 않고 끝낸다
+  // 더는 늘릴 수 없으면 다음 끝에서는 스스로 끝낸다
   if (session.extensions >= EXTEND_MAX) session.holdAtEnd = false
   raceTotal = session.projectedTotal()
   hud.setDuration(session.durationSec)
   hud.setTotal(raceTotal)
   arcade.extend(session)
-  showModeToast(`${EXTEND_SEC / 60}분 더!`, '완주 기록은 저장됐어요 · 여기부터는 보너스', 'win')
-  coxVoice.sfx('good')
-})
-$('extend-no').addEventListener('click', () => {
-  if (!session || extendDeadline === null) return
-  closeExtendPrompt()
-  session.finish()
-})
+}
+
+/** 매 프레임: 끝에 닿았으면 알리고 이어 간다 */
+function tickCourseEnd() {
+  if (session?.reachedEnd) handleCourseEnd()
+}
 
 window.addEventListener('resize', () => { view?.resize(); if (view) hud.resize() })
 window.addEventListener('orientationchange', () => setTimeout(() => { view?.resize(); if (view) hud.resize() }, 150))
@@ -1141,10 +1102,9 @@ async function startRace() {
   nextRaceUploadAt = 90
   nextStashAt = 30
   raceFriendName = friend?.name ?? null
-  // 끝에 닿으면 "10분 더 타실래요?"를 묻는다 (tickExtendPrompt)
+  // 끝에 닿으면 알리고 이어 간다 (tickCourseEnd)
   session.holdAtEnd = true
   baseSnapshot = null
-  closeExtendPrompt()
   arcadeErrorLogged = false
   hideModeToast()
   const knownHr = (hrSensor?.status === 'connected' ? lastHr : null) ?? rowerHr
@@ -1444,9 +1404,9 @@ function frameBody(now: number) {
       }
     }
     checkFeedback()
-    tickExtendPrompt(now)
+    tickCourseEnd()
     if (session.phase === 'finished') {
-      // 완주 소리는 끝에 닿았을 때(질문을 띄울 때) 이미 났다. 연장을 끝까지 탔으면 한 번 더 울린다
+      // 완주 소리는 끝에 닿았을 때(알릴 때) 이미 났다. 연장을 끝까지 탔으면 한 번 더 울린다
       if (!baseSnapshot) { if (session.metrics().progress >= 0.999) cues.finish() }
       else if (session.extensions > 0 && session.metrics().progress >= 0.999) coxVoice.sfx('good')
       showSummary()
@@ -1490,7 +1450,10 @@ function checkFeedback() {
 // ── 모드 사건 알림 ──────────────────────────────────────────
 let modeToastTimer: number | null = null
 
-function showModeToast(title: string, sub: string, tone: 'warn' | 'danger' | 'win') {
+/** 모드 알림이 떠 있는 시간 (ms) */
+const MODE_TOAST_MS = 2600
+
+function showModeToast(title: string, sub: string, tone: 'warn' | 'danger' | 'win', ms = MODE_TOAST_MS) {
   const el = $('mode-toast')
   $('mode-toast-t').textContent = title
   $('mode-toast-s').textContent = sub
@@ -1499,7 +1462,7 @@ function showModeToast(title: string, sub: string, tone: 'warn' | 'danger' | 'wi
   void el.offsetWidth
   el.classList.add('on')
   if (modeToastTimer !== null) window.clearTimeout(modeToastTimer)
-  modeToastTimer = window.setTimeout(() => { el.classList.remove('on'); modeToastTimer = null }, 2600)
+  modeToastTimer = window.setTimeout(() => { el.classList.remove('on'); modeToastTimer = null }, ms)
 }
 
 function hideModeToast() {
@@ -1694,14 +1657,13 @@ function showSummary() {
   metronome.stop()
   ambience.stop()
   sharkScore.stop()
-  closeExtendPrompt()
   // 코스를 완주했으면 그 순간의 지표가 기록·비교의 기준이다. 그 뒤에 더 탄 만큼(연장)은 따로 남긴다
   const final = session.metrics()
   const base = baseSnapshot
   baseSnapshot = null
   const m = base ? base.m : final
   const s = session
-  /** 연장해서 30초 넘게 더 탔을 때만 '연장'으로 친다 — 질문에 답하느라 흐른 몇 초는 버린다 */
+  /** 연장해서 30초 넘게 더 탔을 때만 '연장'으로 친다 — 완주 알림을 보고 끝내기까지 흐른 몇 초는 버린다 */
   const extra = base && s.extensions > 0 && final.elapsed - m.elapsed >= 30
     ? { seconds: Math.round(final.elapsed - m.elapsed), distance: Math.max(0, final.distance - m.distance) }
     : null

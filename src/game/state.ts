@@ -292,8 +292,8 @@ export class Session {
   /** 연장한 횟수 */
   extensions = 0
   /**
-   * true면 끝에 닿아도 스스로 끝내지 않고 reachedEnd만 세운 채 계속 달린다 — 바깥(main.ts)이 "더 타실래요?"를 묻고
-   * extend()나 finish()를 부른다. 묻는 동안에도 사용자는 젓고 있으므로 시계·보트는 멈추지 않는다.
+   * true면 끝에 닿아도 스스로 끝내지 않고 reachedEnd만 세운 채 계속 달린다 — 바깥(main.ts)이 완주를 알리고
+   * extend()를 부른다. 그 사이에도 사용자는 젓고 있으므로 시계·보트는 멈추지 않는다.
    */
   holdAtEnd = false
   /** 끝에 닿아 바깥의 결정을 기다리는 중 */
