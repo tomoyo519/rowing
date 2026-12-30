@@ -44,6 +44,7 @@ import {
   type PrepPlan, type PrepSummary,
 } from './game/prep'
 import { PrepScreen } from './ui/prepScreen'
+import { modeIcon } from './ui/modeIcons'
 import { venueIcon } from './ui/venueIcons'
 import { PrepCues } from './audio/prepCues'
 import { mountNoteBox, renderJournal } from './ui/journalScreen'
@@ -787,7 +788,7 @@ function renderModes() {
     const b = document.createElement('button')
     b.className = 'tier mode' + (m.id === selectedMode ? ' sel' : '')
     b.setAttribute('aria-pressed', String(m.id === selectedMode))
-    b.innerHTML = `<b>${m.label}</b><span>${m.hint}</span>`
+    b.innerHTML = `${modeIcon(m.id)}<b>${m.label}</b><span>${m.hint}</span>`
     b.addEventListener('click', () => { selectedMode = m.id; saveMode(m.id); renderModes(); renderArcadeSelect(selectHooks) })
     el.appendChild(b)
   }

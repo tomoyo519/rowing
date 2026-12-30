@@ -278,8 +278,8 @@
   .venues { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 28px; }
   @media (max-width: 640px) { .venues { grid-template-columns: repeat(3, 1fr); } }
   .venue span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-  /* 장소 그림 (src/ui/venueIcons.ts) — 단추 위쪽을 채우는 작은 풍경 */
-  .venue { padding: 6px 6px 10px; overflow: hidden; }
+  /* 장소 그림 (src/ui/venueIcons.ts·modeIcons.ts) — 단추 위쪽을 채우는 작은 풍경 */
+  .venue, .mode { padding: 6px 6px 10px; overflow: hidden; }
   .venue-art { display: block; width: 100%; aspect-ratio: 12 / 5; border-radius: 8px; margin-bottom: 8px; }
   .venue span { display: block; }
   /* 장소가 아홉(+자동)으로 늘어 5칸 두 줄로 놓는다 — 좁은 화면은 2칸 */
