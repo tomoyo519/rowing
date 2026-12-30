@@ -253,6 +253,24 @@
   .tier.sel { border-color: var(--accent-2); background: var(--panel-2); box-shadow: 0 0 0 3px rgba(53,194,165,.16); }
   .tier b { display: block; font-size: 15px; margin-bottom: 3px; }
   .tier span { font-size: 11px; color: var(--muted); font-family: var(--num); }
+  /* 목표 페이스: 위로 갈수록 세 보이게 — 강도색(--int-*)이 옅은 노랑에서 짙은 주황·빨강으로, 눈금도 한 칸씩 는다. 맞춤은 중립 */
+  .tier[data-tier="easy"]   { --tier-c: #fff1d6; --tier-bg: rgba(255,241,214,.04); --tier-ring: rgba(255,241,214,.16); }
+  .tier[data-tier="steady"] { --tier-c: #ffd89a; --tier-bg: rgba(255,216,154,.08); --tier-ring: rgba(255,216,154,.18); }
+  .tier[data-tier="strong"] { --tier-c: #ffb648; --tier-bg: rgba(255,182,72,.13); --tier-ring: rgba(255,182,72,.22); }
+  .tier[data-tier="race"]   { --tier-c: #f0851a; --tier-bg: rgba(240,133,26,.19); --tier-ring: rgba(240,133,26,.26); }
+  .tier[data-tier="max"]    { --tier-c: #ff4d2e; --tier-bg: rgba(255,77,46,.26); --tier-ring: rgba(255,77,46,.30); }
+  .tier[data-tier]:not([data-tier="auto"]) {
+    background: linear-gradient(180deg, var(--tier-bg), transparent 85%), var(--panel);
+    border-top: 3px solid var(--tier-c); padding-top: 10px;
+  }
+  .tier[data-tier]:not([data-tier="auto"]) b { color: var(--tier-c); }
+  .tier[data-tier]:not([data-tier="auto"]).sel {
+    border-color: var(--tier-c); box-shadow: 0 0 0 3px var(--tier-ring);
+    background: linear-gradient(180deg, var(--tier-bg), transparent 85%), var(--panel-2);
+  }
+  .tier-pips { display: flex; justify-content: center; gap: 3px; margin-bottom: 7px; }
+  .tier-pips u { width: 9px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); text-decoration: none; }
+  .tier-pips u.on { background: var(--tier-c); }
   .tier-hint { color: var(--muted); font-size: 13px; text-align: center; margin: 0 0 28px; }
   /* 플레이 모드 — 목표 페이스 티어와 같은 알약 버튼. 다섯이라 넓은 화면은 한 줄, 좁은 화면은 세 칸씩 두 줄 */
   .modes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; }
@@ -260,6 +278,10 @@
   .venues { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 28px; }
   @media (max-width: 640px) { .venues { grid-template-columns: repeat(3, 1fr); } }
   .venue span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  /* 장소 그림 (src/ui/venueIcons.ts) — 단추 위쪽을 채우는 작은 풍경 */
+  .venue { padding: 6px 6px 10px; overflow: hidden; }
+  .venue-art { display: block; width: 100%; aspect-ratio: 12 / 5; border-radius: 8px; margin-bottom: 8px; }
+  .venue span { display: block; }
   /* 장소가 아홉(+자동)으로 늘어 5칸 두 줄로 놓는다 — 좁은 화면은 2칸 */
   .venues { grid-template-columns: repeat(5, 1fr); }
   @media (max-width: 640px) { .venues { grid-template-columns: repeat(2, 1fr); } }

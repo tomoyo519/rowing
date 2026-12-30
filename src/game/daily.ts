@@ -75,12 +75,62 @@ export interface LeaderboardEntry {
   mine?: boolean
 }
 
+/**
+ * 별명과 기기 id는 한 번 정하면 이 기기에서 계속 같아야 한다. localStorage에 두고 쿠키에도 같은 값을 적어 둔다 —
+ * 브라우저가 한쪽 저장소만 비웠을 때 다른 쪽에서 되살린다. 쿠키는 이 사이트에만 가고(SameSite=Lax) 400일 뒤에 끝나며,
+ * 앱을 열 때마다 다시 적어 기한을 늘린다. 둘 다 지워지면(사이트 데이터 삭제·다른 브라우저·다른 주소) 되살릴 수 없다.
+ */
+const KEEP_DAYS = 400
+
+function readCookie(key: string): string | null {
+  try {
+    for (const part of document.cookie.split('; ')) {
+      const eq = part.indexOf('=')
+      if (eq > 0 && part.slice(0, eq) === key) return decodeURIComponent(part.slice(eq + 1))
+    }
+  } catch { /* 쿠키 미지원·깨진 값 */ }
+  return null
+}
+
+function writeCookie(key: string, value: string) {
+  try {
+    const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; Secure' : ''
+    document.cookie = `${key}=${encodeURIComponent(value)}; Max-Age=${value ? KEEP_DAYS * 86400 : 0}; Path=/; SameSite=Lax${secure}`
+  } catch { /* 쿠키 미지원 */ }
+}
+
+/** localStorage 값, 없으면(null) 쿠키에 남은 값. 읽은 값은 양쪽에 다시 적어 둔다 */
+function loadKept(key: string): string | null {
+  let stored: string | null = null
+  try { stored = localStorage.getItem(key) } catch { /* 저장소 미지원 */ }
+  const value = stored ?? readCookie(key)
+  if (value === null) return null
+  if (stored === null) { try { localStorage.setItem(key, value) } catch { /* 무시 */ } }
+  writeCookie(key, value)
+  return value
+}
+
+function saveKept(key: string, value: string) {
+  try { localStorage.setItem(key, value) } catch { /* 저장소 미지원 */ }
+  writeCookie(key, value)
+}
+
+let askedToPersist = false
+/** 브라우저에 "이 사이트 저장소를 마음대로 비우지 말라"고 한 번 부탁한다 (지원하는 브라우저만) */
+function askToPersist() {
+  if (askedToPersist) return
+  askedToPersist = true
+  try { void navigator.storage?.persist?.().catch(() => { /* 거절돼도 그대로 */ }) } catch { /* 미지원 */ }
+}
+
 export function loadNickname(): string {
-  try { return sanitizeNickname(localStorage.getItem(NICKNAME_KEY) ?? '') } catch { return '' }
+  return sanitizeNickname(loadKept(NICKNAME_KEY) ?? '')
 }
 
 export function saveNickname(name: string) {
-  try { localStorage.setItem(NICKNAME_KEY, sanitizeNickname(name)) } catch { /* 저장소 미지원 */ }
+  const clean = sanitizeNickname(name)
+  saveKept(NICKNAME_KEY, clean)
+  if (clean) askToPersist()
 }
 
 /** 제어문자·앞뒤 공백 제거, 길이 제한 */
@@ -92,13 +142,14 @@ export function sanitizeNickname(name: string): string {
 /** 이 브라우저를 구분하는 임의 id. 순위표에서 내 항목을 덮어쓰는 데만 쓴다 */
 export function deviceId(): string {
   try {
-    const saved = localStorage.getItem(DEVICE_KEY)
+    const saved = loadKept(DEVICE_KEY)
     if (saved && /^[0-9a-f]{16}$/.test(saved)) return saved
     const bytes = new Uint8Array(8)
     crypto.getRandomValues(bytes)
     const id = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
-    localStorage.setItem(DEVICE_KEY, id)
-    return id
+    saveKept(DEVICE_KEY, id)
+    // 어디에도 남지 않으면 매번 다른 id가 되므로 고정 이름으로 둔다
+    return loadKept(DEVICE_KEY) === id ? id : 'anonymous-device'
   } catch {
     return 'anonymous-device'
   }

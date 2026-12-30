@@ -44,6 +44,7 @@ import {
   type PrepPlan, type PrepSummary,
 } from './game/prep'
 import { PrepScreen } from './ui/prepScreen'
+import { venueIcon } from './ui/venueIcons'
 import { PrepCues } from './audio/prepCues'
 import { mountNoteBox, renderJournal } from './ui/journalScreen'
 import { dayMarks, dayTitle, loadJournal } from './game/journal'
@@ -773,7 +774,7 @@ function renderVenues() {
     const b = document.createElement('button')
     b.className = 'tier venue' + (o.id === selectedVenueId ? ' sel' : '')
     b.setAttribute('aria-pressed', String(o.id === selectedVenueId))
-    b.innerHTML = `<b>${o.label}</b><span>${o.hint}</span>`
+    b.innerHTML = `${venueIcon(o.id)}<b>${o.label}</b><span>${o.hint}</span>`
     b.addEventListener('click', () => { selectedVenueId = o.id; saveVenueChoice(o.id); renderVenues(); renderCourses() })
     el.appendChild(b)
   }
@@ -817,7 +818,11 @@ function renderTiers() {
     b.className = 'tier' + (t.id === selectedTier.id ? ' sel' : '')
     b.setAttribute('aria-pressed', String(t.id === selectedTier.id))
     const sub = t.id === AUTO_TIER_ID && !autoTierHasHistory() ? '달리면서 측정' : formatSplitShort(t.split)
-    b.innerHTML = `<b>${t.label}</b><span>${sub}</span>`
+    // 강도 눈금: 가볍게 1칸 … 전력 5칸. 색도 위로 갈수록 짙어진다 (index.html .tier[data-tier])
+    const level = PACE_TIERS.findIndex(p => p.id === t.id) + 1
+    b.dataset.tier = t.id
+    const pips = level > 0 ? `<i class="tier-pips" aria-hidden="true">${'<u class="on"></u>'.repeat(level)}${'<u></u>'.repeat(PACE_TIERS.length - level)}</i>` : ''
+    b.innerHTML = `${pips}<b>${t.label}</b><span>${sub}</span>`
     b.addEventListener('click', () => { selectedTier = t; saveTier(t.id); renderTiers(); renderCourses(); setGarageTier(t.id); renderArcadeSelect(selectHooks) })
     el.appendChild(b)
   }

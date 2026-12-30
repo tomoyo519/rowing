@@ -168,6 +168,8 @@ function renderGarage() {
     })
   }
   const nick = $<HTMLInputElement>('nick-input')
+  // 치는 대로 저장한다 — 입력 칸을 벗어나기 전에 화면이 바뀌거나 앱이 닫혀도 남는다
+  nick?.addEventListener('input', () => { saveNickname(nick.value) })
   nick?.addEventListener('change', () => { saveNickname(nick.value); nick.value = loadNickname() })
   nick?.addEventListener('blur', () => { saveNickname(nick.value); nick.value = loadNickname() })
   const hr = $<HTMLInputElement>('maxhr-input')

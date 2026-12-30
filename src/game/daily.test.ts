@@ -244,3 +244,67 @@ describe('fetchLeaderboard', () => {
     expect(await fetchLeaderboard('2026-11-10')).toBeNull()
   })
 })
+
+describe('별명·기기 id는 한 번 정하면 이 기기에서 계속 같다', () => {
+  // 브라우저의 document.cookie 흉내: 대입은 한 건을 더하거나(Max-Age=0이면 지우고), 읽으면 'a=1; b=2'
+  let jar: Map<string, string>
+  beforeEach(() => {
+    jar = new Map()
+    ;(globalThis as { document?: unknown }).document = {
+      get cookie() { return [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
+      set cookie(line: string) {
+        const [pair, ...attrs] = line.split('; ')
+        const eq = pair!.indexOf('=')
+        if (attrs.includes('Max-Age=0')) jar.delete(pair!.slice(0, eq))
+        else jar.set(pair!.slice(0, eq), pair!.slice(eq + 1))
+      },
+    }
+  })
+  afterEach(() => { delete (globalThis as { document?: unknown }).document })
+
+  it('별명을 저장하면 쿠키에도 400일짜리로 남는다 (한글도 그대로)', () => {
+    const lines: string[] = []
+    const doc = (globalThis as unknown as { document: { cookie: string } }).document
+    const desc = Object.getOwnPropertyDescriptor(doc, 'cookie')!
+    Object.defineProperty(doc, 'cookie', { get: desc.get, set(v: string) { lines.push(v); desc.set!.call(doc, v) } })
+    saveNickname('노 젓는 사람')
+    expect(lines[0]).toContain(`Max-Age=${400 * 86400}`)
+    expect(lines[0]).toContain('Path=/')
+    expect(lines[0]).toContain('SameSite=Lax')
+    expect(decodeURIComponent(jar.get(NICKNAME_KEY)!)).toBe('노 젓는 사람')
+  })
+
+  it('localStorage가 비워져도 쿠키에서 별명을 되살리고, localStorage에 다시 적는다', () => {
+    saveNickname('가비')
+    localStorage.clear()
+    expect(loadNickname()).toBe('가비')
+    expect(localStorage.getItem(NICKNAME_KEY)).toBe('가비')
+  })
+
+  it('쿠키가 지워져도 localStorage의 별명이 남고, 읽을 때 쿠키를 다시 채운다', () => {
+    saveNickname('가비')
+    jar.clear()
+    expect(loadNickname()).toBe('가비')
+    expect(jar.has(NICKNAME_KEY)).toBe(true)
+  })
+
+  it('별명을 일부러 지우면 양쪽 다 지워져 되살아나지 않는다', () => {
+    saveNickname('가비')
+    saveNickname('')
+    expect(jar.has(NICKNAME_KEY)).toBe(false)
+    expect(loadNickname()).toBe('')
+  })
+
+  it('기기 id도 localStorage가 비워진 뒤 같은 값으로 돌아온다 — 순위표에서 내 항목이 이어진다', () => {
+    const id = deviceId()
+    localStorage.clear()
+    expect(deviceId()).toBe(id)
+    expect(localStorage.getItem(DEVICE_KEY)).toBe(id)
+  })
+
+  it('깨진 쿠키 값은 무시한다', () => {
+    jar.set(NICKNAME_KEY, '%E0%A4%A')
+    expect(loadNickname()).toBe('')
+  })
+})
+
