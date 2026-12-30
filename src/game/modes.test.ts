@@ -7,13 +7,13 @@ import {
   DUEL_NAMES, DUEL_FIRST_MIN, DUEL_FIRST_MAX, DUEL_READY_SEC, DUEL_SEC, DUEL_REST_MIN, DUEL_REST_MAX,
   DUEL_FIRST_FACTOR, DUEL_FACTOR_WIN_STEP, DUEL_FACTOR_LOSS_STEP, DUEL_FACTOR_MIN, DUEL_FACTOR_MAX,
   DUEL_ENTRY_BEHIND, DUEL_FADE_BEHIND, DUEL_MIN_TAIL_SEC, DUEL_AFTER_SYNC_SEC,
-  SHARK_HEAD_START, SHARK_BITE_REACH, SHARK_SURGE_FACTOR, SHARK_SURGE_SEC, SHARK_WARN_SEC,
-  SHARK_FIRST_SURGE_MIN, SHARK_SURGE_GAP_MAX, SHARK_RETREAT_SEC, SHARK_DANGER_RANGE,
-  RIVAL_FIRST_LEAD, RIVAL_FIRST_FACTOR, RIVAL_FACTOR_MAX, RIVAL_LEAD_MAX, RIVAL_PASS_MARGIN,
+  SHARK_HEAD_START, SHARK_BITE_REACH, SHARK_CRUISE_FACTOR, SHARK_SURGE_FACTOR, SHARK_SURGE_SEC, SHARK_WARN_SEC,
+  SHARK_FIRST_SURGE_MIN, SHARK_SURGE_GAP_MAX, SHARK_RETREAT_SEC, SHARK_DANGER_RANGE, SHARK_REGROUP_QUIET_SEC,
+  RIVAL_FIRST_LEAD, RIVAL_LEAD_STEP, RIVAL_FIRST_FACTOR, RIVAL_FACTOR_MAX, RIVAL_LEAD_MAX, RIVAL_PASS_MARGIN,
   RIVAL_CONTEST_WITHIN, RIVAL_CONTEST_SEC, RIVAL_FADE_BEHIND, RIVAL_NAMES,
   type ModeEvent,
 } from './modes'
-import { Session } from './state'
+import { Session, type PaceSync } from './state'
 import { COURSES } from './courses'
 import type { RowerSample } from '../types'
 
@@ -155,6 +155,90 @@ describe('상어 추격', () => {
     expect(s.view(s.distance + SHARK_BITE_REACH).danger).toBe(1)
   })
 
+  /** 목표 속도가 TARGET × targetFactor로 바뀐 뒤: 플레이어가 그 목표 × playerFactor로 seconds초를 젓는다 */
+  function driveAt(
+    s: SharkChase, seconds: number, targetFactor: number, playerFactor: number, start: { elapsed: number; player: number }, dt = 0.1,
+  ) {
+    const events: ModeEvent[] = []
+    let { elapsed, player } = start
+    for (let i = 0; i < Math.round(seconds / dt); i++) {
+      elapsed += dt
+      player += TARGET * targetFactor * playerFactor * dt
+      events.push(...s.update(dt, elapsed, TARGET * targetFactor, player))
+    }
+    return { events, elapsed, player }
+  }
+
+  it('regroup: 한참 뒤처진 상어가 출발 거리(SHARK_HEAD_START) 뒤로 돌아오고, 새 목표 속도로 곧장 쫓아온다', () => {
+    const s = new SharkChase('t')
+    s.start(0)
+    // 목표보다 20% 빠르게 3분 — 상어는 130m 넘게 뒤처져 더는 위협이 아니다
+    const far = drive(s, 180, 1.2)
+    expect(s.view(far.player).gap).toBeGreaterThan(130)
+    const best = s.maxLead
+
+    // 목표를 내 페이스(×1.2)로 새로 잡았다
+    s.regroup(far.player, far.elapsed, TARGET * 1.2)
+    const v = s.view(far.player)
+    expect(v.gap).toBeCloseTo(SHARK_HEAD_START, 6)
+    expect(v.speed).toBeCloseTo(TARGET * 1.2, 6)
+    expect(v.state).toBe('cruise')
+    // 기록은 그대로다
+    expect(s.maxLead).toBe(best)
+    expect(s.caught).toBe(0)
+    // 새 목표대로 저으면 그 거리가 유지된다 — 옛 속도가 관성으로 남아 벌어지거나 좁혀지지 않는다
+    const on = driveAt(s, SHARK_REGROUP_QUIET_SEC - 1, 1.2, 1, far)
+    expect(on.events).toHaveLength(0)
+    expect(Math.abs(s.view(on.player).gap - SHARK_HEAD_START)).toBeLessThan(0.05)
+  })
+
+  it('regroup: 선미에 붙어 떨어지지 않던 상어도 출발 거리 뒤에서 다시 시작한다 — 잡힌 횟수는 남는다', () => {
+    const s = new SharkChase('t')
+    s.start(0)
+    // 목표보다 30% 느리게 1분 — 27초쯤에 물리고, 물러났다 다시 와서 또 문다
+    const slow = drive(s, 60, 0.7)
+    const caught = s.caught
+    expect(caught).toBeGreaterThanOrEqual(2)
+    expect(s.view(slow.player).gap).toBeLessThan(SHARK_HEAD_START / 2)
+
+    s.regroup(slow.player, slow.elapsed, TARGET * 0.7)
+    expect(s.state).toBe('cruise')
+    expect(s.view(slow.player).gap).toBeCloseTo(SHARK_HEAD_START, 6)
+    expect(s.caught).toBe(caught)
+    // 새 목표(내 페이스)로 저으면 1분 뒤에도 물리지 않는다 (덮치기 한 번은 3m 남짓 좁힐 뿐이다)
+    const on = driveAt(s, 60, 0.7, 1, slow)
+    expect(on.events.some(e => e.kind === 'shark-bite')).toBe(false)
+    expect(s.view(on.player).gap).toBeGreaterThan(SHARK_HEAD_START - 5)
+  })
+
+  it('regroup: 덮치던 중이면 그만두고, 곧 덮칠 참이었어도 SHARK_REGROUP_QUIET_SEC 동안은 예고하지 않는다', () => {
+    // 같은 seed의 첫 예고 시각
+    const probe = new SharkChase('t')
+    probe.start(0)
+    const whole = drive(probe, SHARK_SURGE_GAP_MAX + 1, 1.0)
+    const warnAt = whole.times[whole.events.findIndex(e => e.kind === 'shark-warn')]!
+
+    // 예고가 뜬 직후에 다시 세운다 — 덮치기는 취소되고 다음 덮치기를 새로 잡는다 (1분 뒤부터)
+    const a = new SharkChase('t')
+    a.start(0)
+    const warned = drive(a, warnAt + 0.5, 1.0)
+    expect(a.state).toBe('warn')
+    a.regroup(warned.player, warned.elapsed, TARGET)
+    expect(a.state).toBe('cruise')
+    expect(drive(a, SHARK_WARN_SEC + SHARK_SURGE_SEC + 5, 1.0, warned).events).toHaveLength(0)
+
+    // 예고 1초 전(순항 중)에 다시 세운다 — 예고가 SHARK_REGROUP_QUIET_SEC 뒤로 밀린다
+    const b = new SharkChase('t')
+    b.start(0)
+    const before = drive(b, warnAt - 1, 1.0)
+    expect(b.state).toBe('cruise')
+    b.regroup(before.player, before.elapsed, TARGET)
+    const quiet = drive(b, SHARK_REGROUP_QUIET_SEC - 0.5, 1.0, before)
+    expect(quiet.events).toHaveLength(0)
+    const then = drive(b, 1, 1.0, quiet)
+    expect(then.events.map(e => e.kind)).toEqual(['shark-warn'])
+  })
+
   it('같은 seed면 덮치는 시각이 같고, 다른 seed면 다르다', () => {
     const a = new SharkChase('one'); a.start(0)
     const b = new SharkChase('one'); b.start(0)
@@ -243,6 +327,45 @@ describe('추월 레이스', () => {
     const far = drive(r, 120, 1.3, { elapsed, player })
     expect(far.player - passedAt! > RIVAL_FADE_BEHIND).toBe(true)
     expect(r.view(far.player).previous).toBeNull()
+  })
+
+  it('regroup: 제 출발 거리보다 멀리 달아난 라이벌은 그 거리 앞으로 돌아오고, 그 안의 라이벌은 그대로다', () => {
+    const r = new RivalChase('t')
+    r.start(0)
+    // 목표보다 20% 느리게 2분 — 6% 느린 첫 라이벌도 달아난다 (0.14 × 3.7m/s × 120초 ≈ 60m 더)
+    const slow = drive(r, 120, 0.8)
+    expect(r.view(slow.player).gap).toBeLessThan(-(RIVAL_FIRST_LEAD + 50))
+
+    // 목표를 내 페이스(×0.8)로 새로 잡았다
+    expect(r.regroup(slow.player, TARGET * 0.8)).toBe(true)
+    expect(r.view(slow.player).gap).toBeCloseTo(-RIVAL_FIRST_LEAD, 6)
+    expect(r.speed).toBeCloseTo(TARGET * 0.8 * RIVAL_FIRST_FACTOR, 6)
+    // 추월한 수와 라이벌의 차례는 그대로다
+    expect(r.passed).toBe(0)
+    expect(r.spec.index).toBe(0)
+
+    // 원래 목표대로 1분 더 저으면 13m쯤 좁힌다 — 좁힌 거리는 건드리지 않는다
+    const closer = drive(r, 60, 1.0, slow)
+    const gap = r.view(closer.player).gap
+    expect(gap).toBeGreaterThan(-RIVAL_FIRST_LEAD + 8)
+    expect(r.regroup(closer.player, TARGET)).toBe(false)
+    expect(r.view(closer.player).gap).toBe(gap)
+  })
+
+  it('regroup: 쉬다 돌아왔을 때(목표는 그대로)는 자리만 옮기고, 화면에 안 보이는 차이는 옮기지 않는다', () => {
+    const r = new RivalChase('t')
+    r.start(0)
+    const at = drive(r, 30, 1.0)
+    const speed = r.speed
+    // 1m도 안 넘었으면 그대로다 — 알림만 뜨고 달라지는 것이 없다
+    r.distance = at.player + RIVAL_FIRST_LEAD + 0.4
+    expect(r.regroup(at.player)).toBe(false)
+    expect(r.distance).toBe(at.player + RIVAL_FIRST_LEAD + 0.4)
+    // 내가 쉬는 동안 80m 더 달아났다
+    r.distance = at.player + RIVAL_FIRST_LEAD + 80
+    expect(r.regroup(at.player)).toBe(true)
+    expect(r.view(at.player).gap).toBeCloseTo(-RIVAL_FIRST_LEAD, 6)
+    expect(r.speed).toBe(speed)
   })
 
   it('라이벌 사양은 이름이 끝까지 가도 마지막 이름을 쓰고, 속도·거리는 상한에서 멈춘다', () => {
@@ -406,6 +529,162 @@ describe('레가타', () => {
     expect(v.bestRank).toBe(1)
   })
 
+  it('가장 높았던 순위는 확실히 제친 배만 센다 — 출발선의 1위(아직 아무도 앞으로 판정되지 않았을 뿐)는 기억하지 않는다', () => {
+    // 기준선이 움직이지 않게(목표 속도 0) 두고 내 자리만 옮긴다. 시각은 1분이 지난 뒤다
+    const behind = new RegattaRace('t')
+    behind.start(0)
+    // 세 척이 반 뼘(1.5m) 앞: 이력 폭 안이라 순위는 아직 1위로 남아 있다
+    behind.update(0.1, 100, 0, -1.5, 0)
+    expect(behind.rank).toBe(1)
+    // 그대로 5m 뒤로 처졌다 — 한 번도 앞선 적이 없다
+    behind.update(0.1, 101, 0, -5, 0)
+    const v = behind.view(-5)
+    expect(v.rank).toBe(REGATTA_SIZE)
+    expect(v.bestRank).toBe(REGATTA_SIZE)
+
+    // 세 척을 3m 넘게 따돌린 적이 있으면 그건 1위였다
+    const led = new RegattaRace('t')
+    led.start(0)
+    led.update(0.1, 100, 0, 3, 0)
+    led.update(0.1, 101, 0, -5, 0)
+    expect(led.view(-5).rank).toBe(REGATTA_SIZE)
+    expect(led.view(-5).bestRank).toBe(1)
+    // 가장 높았던 순위가 지금 순위보다 낮게 나오지는 않는다 (이력 폭 안에서 지금 1위로 판정돼 있을 때)
+    const now = new RegattaRace('t')
+    now.start(0)
+    now.update(0.1, 100, 0, 1, 0)
+    expect(now.view(1).rank).toBe(1)
+    expect(now.view(1).bestRank).toBe(1)
+  })
+
+  it('겨루는 상대와의 거리는 부호를 순위 판정에 맞춘다 — 이력 폭 안에서 순위와 다른 말을 하지 않는다', () => {
+    const r = new RegattaRace('t')
+    r.start(0)
+    // 세 척이 1.5m 앞이지만 순위 판정은 아직 내가 1위다 → '뒤 배'와의 거리는 0으로 눌린다 (실제 자리는 따로 준다)
+    r.update(0.1, 100, 0, -1.5, 0)
+    const v = r.view(-1.5)
+    expect(v.rank).toBe(1)
+    expect(v.target.ahead).toBe(false)
+    expect(v.target.gap).toBe(0)
+    expect(v.placing).toBe(REGATTA_SIZE)
+    expect(v.placingTarget.gap).toBeCloseTo(-1.5, 6)
+    expect(v.finished).toBe(false)
+
+    // 3m 뒤로 처져 4위가 된 뒤 1.5m 앞으로 나섰다: 판정은 아직 4위 → '앞 배'까지의 거리도 0으로 눌린다
+    r.update(0.1, 101, 0, -3, 0)
+    r.update(0.1, 102, 0, 1.5, 0)
+    const w = r.view(1.5)
+    expect(w.rank).toBe(REGATTA_SIZE)
+    expect(w.target.ahead).toBe(true)
+    expect(w.target.gap).toBe(0)
+    expect(w.placing).toBe(1)
+    expect(w.placingTarget.gap).toBeCloseTo(1.5, 6)
+  })
+
+  it('결승선에서는 실제 자리로 순위를 매겨 굳힌다 — 1.5m 뒤져 들어왔는데 화면의 순위(이력)가 1위였어도 2위다', () => {
+    const r = new RegattaRace('a')
+    const seconds = 30 * 60, dt = 0.25
+    const pace = TARGET * 1.00175
+    r.start(0)
+    let elapsed = 0, player = 0
+    // 결승선 한 틱 전까지
+    for (let i = 0; i < Math.round(seconds / dt) - 1; i++) {
+      elapsed += dt
+      player += pace * dt
+      r.update(dt, elapsed, TARGET, player, elapsed / seconds)
+    }
+    const before = r.view(player)
+    // 스퍼트형이 막판에 1.5m 앞으로 나왔지만 이력 폭(2m)을 넘지 못해 화면의 순위는 아직 1위다
+    expect(before.finished).toBe(false)
+    expect(before.rank).toBe(1)
+    expect(before.placing).toBe(2)
+
+    elapsed += dt
+    player += pace * dt
+    const events = r.update(dt, elapsed, TARGET, player, 1)
+    // 굳히는 것은 순위 변화로 알리지 않는다 — 바로 뒤에 완주 알림이 뜬다
+    expect(events).toHaveLength(0)
+    const v = r.view(player)
+    expect(v.finished).toBe(true)
+    expect(v.rank).toBe(2)
+    expect(v.placing).toBe(2)
+    const closer = v.boats.find(b => b.style === 'closer')!
+    expect(closer.gap).toBeLessThan(-1)
+    expect(closer.gap).toBeGreaterThan(-REGATTA_RANK_MARGIN)
+    expect(closer.ahead).toBe(true)
+    expect(v.placingTarget).toEqual({ name: closer.name, gap: closer.gap })
+    expect(v.target).toEqual({ name: closer.name, gap: closer.gap, ahead: true })
+  })
+
+  it('결승선을 지난 뒤(연장)에는 순위가 바뀌지 않고 알리지도 않는다 — 배들은 계속 옆에서 간다', () => {
+    const r = new RegattaRace('t')
+    const seconds = 30 * 60
+    const done = race(r, seconds, 1)
+    const final = r.view(done.player)
+    expect(final.finished).toBe(true)
+    expect(final.rank).toBe(final.placing)
+    const frozen = { rank: final.rank, placing: final.placing, placingTarget: final.placingTarget, bestRank: final.bestRank }
+
+    // 연장 2분을 목표의 70%로(쿨다운) — 세 척이 모두 지나가지만 순위도 사건도 그대로다
+    let { elapsed, player } = done
+    const events: ModeEvent[] = []
+    for (let i = 0; i < 120 * 4; i++) {
+      elapsed += 0.25
+      player += TARGET * 0.7 * 0.25
+      events.push(...r.update(0.25, elapsed, TARGET, player, 1))
+    }
+    const cool = r.view(player)
+    expect(events).toHaveLength(0)
+    expect(cool.boats.every(b => b.gap < -REGATTA_RANK_MARGIN)).toBe(true)
+    expect({ rank: cool.rank, placing: cool.placing, placingTarget: cool.placingTarget, bestRank: cool.bestRank }).toEqual(frozen)
+    // 화면의 '지금 겨루는 배'는 살아 있다 — 지금 가장 가까운 앞 배
+    expect(cool.target.ahead).toBe(true)
+    expect(cool.target.gap).toBe(Math.max(...cool.boats.map(b => b.gap)))
+
+    // 연장 중에 목표를 다시 잡아도(regroup) 자리만 다시 잡는다
+    r.regroup(player, TARGET * 0.7)
+    expect(r.view(player).rank).toBe(frozen.rank)
+    expect(r.view(player).placing).toBe(frozen.placing)
+    expect(r.view(player).finished).toBe(true)
+    // 다시 달려 세 척을 모두 제쳐도 마찬가지다
+    for (let i = 0; i < 120 * 4; i++) {
+      elapsed += 0.25
+      player += TARGET * 0.7 * 1.3 * 0.25
+      events.push(...r.update(0.25, elapsed, TARGET * 0.7, player, 1))
+    }
+    expect(events).toHaveLength(0)
+    expect(r.view(player).boats.every(b => b.gap > REGATTA_RANK_MARGIN)).toBe(true)
+    expect(r.view(player).rank).toBe(frozen.rank)
+    expect(r.view(player).bestRank).toBe(frozen.bestRank)
+
+    // 다음 레이스(start)에서는 다시 처음부터 매긴다
+    r.start(0)
+    expect(r.view(0).finished).toBe(false)
+    expect(r.view(0).rank).toBe(1)
+  })
+
+  it('가장 높았던 순위도 결승선에서 굳는다 — 연장 중에 선두로 나서도 레이스의 최고 순위는 그대로다', () => {
+    const r = new RegattaRace('t')
+    const seconds = 30 * 60
+    // 목표보다 3% 느리게 완주: 꼴찌로 들어왔고 선두에 서 본 적이 없다
+    const done = race(r, seconds, 0.97)
+    const final = r.view(done.player)
+    expect(final.finished).toBe(true)
+    expect(final.rank).toBe(REGATTA_SIZE)
+    expect(final.bestRank).toBeGreaterThan(1)
+    // 연장 3분을 목표보다 30% 빠르게 — 세 척을 모두 2m 넘게 따돌린다 (요약의 '한때 N위'가 결승선 뒤의 일을 말하면 안 된다)
+    let { elapsed, player } = done
+    for (let i = 0; i < 180 * 4; i++) {
+      elapsed += 0.25
+      player += TARGET * 1.3 * 0.25
+      r.update(0.25, elapsed, TARGET, player, 1)
+    }
+    const after = r.view(player)
+    expect(after.boats.every(b => b.gap > REGATTA_RANK_MARGIN)).toBe(true)
+    expect(after.rank).toBe(REGATTA_SIZE)
+    expect(after.bestRank).toBe(final.bestRank)
+  })
+
   it('regroup: 배들을 내 자리 앞뒤(지금 진행률의 자리)에 다시 세우고 순위를 조용히 다시 매긴다', () => {
     const r = new RegattaRace('t')
     const seconds = 30 * 60
@@ -434,6 +713,35 @@ describe('레가타', () => {
     expect(v.bestRank).toBe(v.rank)
     // 다시 세운 것은 순위 변화로 알리지 않는다 — 바로 다음 틱에도 사건이 없다
     expect(r.update(0.25, elapsed + 0.25, TARGET, player + TARGET * 0.25, (elapsed + 0.25) / seconds)).toHaveLength(0)
+  })
+
+  it('regroup에 새 목표 속도를 주면 기준선이 곧장 그 속도로 간다 — 옛 목표의 속도가 남아 무리를 앞으로 밀지 않는다', () => {
+    const seconds = 30 * 60
+    /** 목표보다 20% 느리게 4분을 저은 뒤(기준선은 여전히 옛 목표 속도다) 다시 세우고, 새 목표(×0.8)대로 10초를 더 간다 */
+    const drift = (snap: boolean) => {
+      const r = new RegattaRace('t')
+      r.start(0)
+      let elapsed = 0, player = 0
+      for (let i = 0; i < 240 * 4; i++) {
+        elapsed += 0.25
+        player += TARGET * 0.8 * 0.25
+        r.update(0.25, elapsed, TARGET, player, elapsed / seconds)
+      }
+      if (snap) r.regroup(player, TARGET * 0.8)
+      else r.regroup(player)
+      for (let i = 0; i < 10 * 4; i++) {
+        elapsed += 0.25
+        player += TARGET * 0.8 * 0.25
+        r.update(0.25, elapsed, TARGET * 0.8, player, elapsed / seconds)
+      }
+      // 기준선이 내 자리에서 얼마나 앞으로 나갔는지 (m): 배의 자리 − 자리 곡선 − 내 자리
+      const p = elapsed / seconds
+      const b = r.boats[0]!
+      return b.distance - regattaOffset(b.style, p, b.scale, b.phase) - player
+    }
+    expect(Math.abs(drift(true))).toBeLessThan(0.01)
+    // 주지 않으면 관성(1.5초)만큼 옛 속도로 더 간다: 0.2 × 3.7m/s × 1.5초 ≈ 1.1m
+    expect(drift(false)).toBeGreaterThan(0.8)
   })
 
   it('배는 뒤로 가지 않는다 — 기준선이 서도 제자리다', () => {
@@ -659,7 +967,7 @@ describe('스프린트 결투', () => {
   it('속도 배율은 상한과 하한에서 멈춘다', () => {
     const strong = new SprintDuel('t')
     strong.start(0)
-    row(strong, 40 * 60, 1.2)
+    const won = row(strong, 40 * 60, 1.2)
     expect(strong.wins).toBeGreaterThan(8)
     expect(strong.losses).toBe(0)
     expect(strong.streak).toBe(strong.wins)
@@ -667,10 +975,55 @@ describe('스프린트 결투', () => {
 
     const weak = new SprintDuel('t')
     weak.start(0)
-    row(weak, 40 * 60, 0.9)
+    const lost = row(weak, 40 * 60, 0.9)
     expect(weak.wins).toBe(0)
     expect(weak.losses).toBeGreaterThan(8)
     expect(weak.factor).toBe(DUEL_FACTOR_MIN)
+
+    // 결과 사건은 다음 도전자가 실제로 빨라지거나 느려질 때만 그렇다고 한다 — 상한·하한에 닿은 뒤로는 same
+    const nexts = (r: { events: ModeEvent[] }) => r.events.flatMap(e => (e.kind === 'duel-result' ? [e.next] : []))
+    // ×1.04에서 1.5%씩 여섯 번 오르면 상한(1.12)이다
+    const steps = Math.ceil((DUEL_FACTOR_MAX - DUEL_FIRST_FACTOR) / DUEL_FACTOR_WIN_STEP - 1e-9)
+    expect(nexts(won).slice(0, steps)).toEqual(Array(steps).fill('faster'))
+    expect(nexts(won).slice(steps).every(n => n === 'same')).toBe(true)
+    expect(nexts(won).length).toBeGreaterThan(steps)
+    // 1%씩 두 번 내리면 하한(1.02)이다
+    expect(nexts(lost).slice(0, 2)).toEqual(['slower', 'slower'])
+    expect(nexts(lost).slice(2).every(n => n === 'same')).toBe(true)
+  })
+
+  it('끝난 도전자는 내가 쉬어도 나를 다시 앞질러 달아나지 않는다 — 내 속도에 맞춰 힘을 뺀다', () => {
+    // 이긴 뒤(도전자가 뒤에 있다) 1분을 쉰다: 목표 속도로만 재면 힘 뺀 도전자(×0.55)도 120m를 가서 100m 넘게 앞지른다
+    const d = new SprintDuel('t')
+    d.start(0)
+    const won = row(d, DUEL_FIRST_MAX + DUEL_READY_SEC + DUEL_SEC + 1, 1.08)
+    expect(d.view(won.player).lastWon).toBe(true)
+    const behind = d.view(won.player).gap
+    expect(behind).toBeGreaterThan(0)
+    const rest = row(d, 60, 0, won)
+    expect(d.view(rest.player).state).toBe('leave')
+    // 관성으로 몇 m 더 올 뿐이다 (속도 2m/s 남짓 × 1.5초)
+    expect(d.view(rest.player).gap).toBeGreaterThan(behind - 6)
+    expect(d.view(rest.player).gap).toBeGreaterThan(0)
+    expect(d.view(rest.player).speed).toBeLessThan(0.01)
+    // 다시 저으면 뒤로 처진다
+    const again = row(d, 20, 1, rest)
+    expect(d.view(again.player).gap).toBeGreaterThan(d.view(rest.player).gap + 25)
+
+    // 진 순간(도전자가 5m 앞에 있다)부터 쉬어도 그 자리 근처에 선다 — 관성으로 몇 m 더 갈 뿐이다
+    const probe = new SprintDuel('t')
+    probe.start(0)
+    const endAt = timeOf(row(probe, DUEL_FIRST_MAX + DUEL_READY_SEC + DUEL_SEC + 1, 1), 'duel-result')
+    const l = new SprintDuel('t')
+    l.start(0)
+    const lost = row(l, endAt, 1)
+    expect(l.view(lost.player).state).toBe('leave')
+    expect(l.view(lost.player).lastWon).toBe(false)
+    const ahead = l.view(lost.player).gap
+    expect(ahead).toBeLessThan(-4)
+    const stop = row(l, 60, 0, lost)
+    expect(l.view(stop.player).gap).toBeGreaterThan(ahead - 8)
+    expect(l.view(stop.player).gap).toBeLessThan(0)
   })
 
   it('실력이 배율과 맞물리면 이겼다 졌다 한다 — 목표보다 5% 빠른 사람', () => {
@@ -732,18 +1085,20 @@ describe('스프린트 결투', () => {
     const before = d.view(at.player)
     expect(before.state).toBe('go')
     expect(before.gap).toBeLessThan(-3)
-    d.regroup(at.player)
+    expect(d.regroup(at.player, TARGET * 0.8)).toBe(true)
     const after = d.view(at.player)
     expect(after.state).toBe('go')
     expect(after.gap).toBe(0)
     expect(after.countdown).toBe(before.countdown)
     expect(after.round).toBe(before.round)
+    // 새 목표 속도(× 제 배율)로 곧장 젓는다
+    expect(after.speed).toBeCloseTo(TARGET * 0.8 * after.factor, 6)
 
     // 쉬는 중에는 아무것도 하지 않는다
     const idle = new SprintDuel('t')
     idle.start(0)
     const wait = idle.view(0).countdown
-    idle.regroup(50)
+    expect(idle.regroup(50, TARGET)).toBe(false)
     expect(idle.view(50).state).toBe('rest')
     expect(idle.view(50).countdown).toBe(wait)
   })
@@ -854,6 +1209,30 @@ describe('세션과 모드', () => {
     }
     return { sec: from.sec + seconds, dist }
   }
+  /** 노를 놓고 seconds초를 쉰다 — 콘솔이 0을 보내고 거리가 멈춘다 (2.5초 뒤 배가 선다. 시계는 계속 간다) */
+  function restOn(s: Session, from: Rowed, seconds: number): Rowed {
+    const first = from.sec * 2
+    for (let i = first; i < first + seconds * 2; i++) {
+      s.onSample(rowing({
+        at: 1000 + i * 500, strokeRate: 0, strokeCount: 11 + Math.floor((first - 1) / 4), totalDistance: from.dist,
+        instantaneousPace: 0, instantaneousPower: 0,
+      }))
+      s.update(0.25); s.update(0.25)
+    }
+    return { sec: from.sec + seconds, dist: from.dist }
+  }
+  /** 따라오기가 목표를 다시 잡을 때까지 factor로 젓는다 (1초씩, 길어야 limit초). 맞추기 직전의 지표도 돌려준다 */
+  function rowUntilSync(s: Session, from: Rowed, factor: number, limit = 120, stepSec = 1) {
+    let at = from
+    let before = s.metrics()
+    let sync: PaceSync | null = null
+    for (let i = 0; i < limit / stepSec && !sync; i++) {
+      before = s.metrics()
+      at = rowOn(s, at, stepSec, factor)
+      sync = s.takePaceSync()
+    }
+    return { at, before, sync }
+  }
 
   it('레가타 모드: 네 척이 출발선에서 기다리고, 출발하면 순위가 매겨진다', () => {
     const s = new Session(course, 135, null, 'seed', 'regatta')
@@ -896,6 +1275,11 @@ describe('세션과 모드', () => {
     const after = s.metrics().regatta!
     for (const b of after.boats) expect(Math.abs(b.gap)).toBeLessThan(12)
     expect(after.rank).toBeLessThan(REGATTA_SIZE)
+    // 기준선은 새 목표 속도로 곧장 간다 — 맞춘 지 5초 뒤에도 기준선(배의 자리 − 자리 곡선)이 내 옆 그대로다.
+    // 옛 목표(더 빠른)의 속도가 관성으로 남아 있었다면 0.74m/s × 1.5초 ≈ 1.1m 앞에 가 있다
+    const lane = s.regatta!.boats[0]!
+    const ref = lane.distance - regattaOffset(lane.style, s.elapsed / course.durationSec, lane.scale, lane.phase)
+    expect(Math.abs(ref - s.chased)).toBeLessThan(0.3)
     // 다시 세운 것은 순위 변화로 알리지 않는다 (알렸다면 4위에서 올라왔다는 사건이 있다)
     expect(s.drainModeEvents().filter(e => e.kind === 'regatta-rank' && e.previous === REGATTA_SIZE)).toHaveLength(0)
 
@@ -1041,5 +1425,196 @@ describe('세션과 모드', () => {
     expect(d.losses).toBe(0)
     expect(d.lastWon).toBe(true)
     expect(s.drainModeEvents()).toHaveLength(0)
+  })
+
+  it('상어 모드(맞춤): 목표보다 한참 빠르면 따라오기가 목표를 다시 잡고, 뒤처진 상어가 30m 뒤로 돌아온다', () => {
+    const s = new Session(course, 135, null, 'seed', 'shark')
+    s.followPace = true
+    // 목표(2:15)보다 30% 빠르게 — 보이지 않는 페이스 보트가 90m 뒤처질 때까지 (80초쯤)
+    const start = rowSession(s, 60, 1.3)
+    expect(s.takePaceSync()).toBeNull()
+    expect(s.baseSplit).toBe(135)
+    const { at, before, sync } = rowUntilSync(s, start, 1.3)
+    expect(sync).toMatchObject({ kind: 'follow', regrouped: true })
+    expect(sync!.split).not.toBeNull()
+    // 상어는 100m 넘게 뒤처져 더는 위협이 아니었다
+    expect(before.shark!.gap).toBeGreaterThan(100)
+    expect(s.baseSplit).toBeLessThan(110)
+    const v = s.metrics().shark!
+    expect(Math.abs(v.gap - SHARK_HEAD_START)).toBeLessThan(1)
+    expect(v.state).toBe('cruise')
+    // 새 목표 속도로 곧장 헤엄친다 — 옛 목표(30% 느린)의 속도가 관성으로 남아 있으면 그동안 더 처진다
+    expect(Math.abs(v.speed - s.metrics().paceSpeed * SHARK_CRUISE_FACTOR)).toBeLessThan(0.05)
+    // 기록은 남는다
+    expect(v.caught).toBe(0)
+    expect(v.maxLead).toBeGreaterThan(100)
+    // 같은 페이스로 1분 더: 상어는 30m 언저리에서 쫓아온다 (덮치기 한 번이 3m 남짓 좁힐 뿐이다)
+    rowOn(s, at, 60, 1.3)
+    expect(s.metrics().shark!.gap).toBeGreaterThan(SHARK_HEAD_START - 6)
+    expect(s.metrics().shark!.gap).toBeLessThan(SHARK_HEAD_START + 6)
+    expect(s.takePaceSync()).toBeNull()
+  })
+
+  it('상어 모드(맞춤): 목표가 너무 빨라 물리던 중이어도 목표를 내려 잡고 30m 뒤에서 다시 시작한다', () => {
+    const s = new Session(course, 135, null, 'seed', 'shark')
+    s.followPace = true
+    // 목표의 60% 속도 — 20초 남짓에 물리고 그 뒤로도 계속 물린다
+    const start = rowSession(s, 55, 0.6)
+    expect(s.takePaceSync()).toBeNull()
+    const { at, before, sync } = rowUntilSync(s, start, 0.6)
+    expect(sync).toMatchObject({ kind: 'follow', regrouped: true })
+    const caught = before.shark!.caught
+    expect(caught).toBeGreaterThanOrEqual(2)
+    expect(s.baseSplit).toBeGreaterThan(200)
+    expect(Math.abs(s.metrics().shark!.gap - SHARK_HEAD_START)).toBeLessThan(1)
+    expect(s.metrics().shark!.state).toBe('cruise')
+    expect(s.metrics().shark!.caught).toBe(caught)
+    // 새 목표(내 페이스)대로 2분: 더 물리지 않는다
+    rowOn(s, at, 120, 0.6)
+    expect(s.metrics().shark!.caught).toBe(caught)
+    expect(s.drainModeEvents().filter(e => e.kind === 'shark-bite')).toHaveLength(caught)
+  })
+
+  it('상어 모드: 목표를 내 페이스로 새로 잡으면(자동 맞춤) 뒤처진 상어가 30m 뒤에서 다시 쫓아온다', () => {
+    const s = new Session(course, 135, null, 'seed', 'shark')
+    s.autoPaceAt = 90
+    // 목표보다 25% 빠르게 85초 — 상어는 100m 넘게 뒤처졌다
+    let at = rowSession(s, 85, 1.25)
+    expect(s.metrics().shark!.gap).toBeGreaterThan(100)
+    at = rowOn(s, at, 6, 1.25)
+    expect(s.autoPaceAt).toBeNull()
+    expect(s.takePaceSync()).toMatchObject({ kind: 'calibrate', regrouped: true })
+    expect(s.baseSplit).toBeLessThan(115)
+    expect(Math.abs(s.metrics().shark!.gap - SHARK_HEAD_START)).toBeLessThan(1)
+  })
+
+  it('상어 모드(맞춤): 쉬다 돌아온 것만으로는 상어를 옮기지 않는다 — 목표가 그대로면 알릴 것도 없다', () => {
+    const s = new Session(course, 135, null, 'seed', 'shark')
+    s.followPace = true
+    let at = rowSession(s, 60, 1)
+    // 40초를 쉰다: 상어가 와서 문다 (보이지 않는 페이스 보트는 90m 넘게 앞서 간다)
+    at = restOn(s, at, 40)
+    expect(s.takePaceSync()).toBeNull()
+    const caught = s.metrics().shark!.caught
+    expect(caught).toBeGreaterThanOrEqual(1)
+    // 다시 저으면 페이스 보트의 자리만 옆으로 옮긴다 (목표 그대로)
+    const { sync } = rowUntilSync(s, at, 1, 30, 0.5)
+    expect(sync).toMatchObject({ kind: 'follow', split: null, base: 135, regrouped: false })
+    // 상어는 출발 거리(30m)로 돌아가지 않았다 — 물고 물러난 만큼만 떨어져 있다
+    expect(s.metrics().shark!.gap).toBeLessThan(SHARK_HEAD_START - 5)
+    expect(s.metrics().shark!.caught).toBeGreaterThanOrEqual(caught)
+  })
+
+  it('추월 모드(맞춤): 달아난 라이벌은 따라오기가 목표를 다시 잡을 때 제 출발 거리 앞으로 돌아온다', () => {
+    const s = new Session(course, 135, null, 'seed', 'chase')
+    s.followPace = true
+    // 목표의 60% 속도 — 6% 느린 첫 라이벌도 1분이면 70m 넘게 더 달아난다
+    const start = rowSession(s, 55, 0.6)
+    expect(s.takePaceSync()).toBeNull()
+    const { at, before, sync } = rowUntilSync(s, start, 0.6)
+    expect(sync).toMatchObject({ kind: 'follow', regrouped: true })
+    expect(sync!.split).not.toBeNull()
+    expect(before.rival!.gap).toBeLessThan(-(RIVAL_FIRST_LEAD + 50))
+    expect(s.baseSplit).toBeGreaterThan(200)
+    const v = s.metrics().rival!
+    expect(Math.abs(v.gap + RIVAL_FIRST_LEAD)).toBeLessThan(1)
+    expect(v.passed).toBe(0)
+    expect(v.index).toBe(0)
+    // 새 목표 속도(× 제 배율)로 곧장 젓는다 — 옛 목표(훨씬 빠른)의 속도가 관성으로 남아 있으면 그동안 다시 달아난다
+    expect(Math.abs(v.speed - s.metrics().paceSpeed * RIVAL_FIRST_FACTOR)).toBeLessThan(0.1)
+    // 새 목표(내 페이스)에서는 6% 느린 첫 라이벌을 따라잡는다 — (50 + 8)m ÷ (0.06 × 2.2m/s) ≈ 7분 남짓
+    rowOn(s, at, 10 * 60, 0.6)
+    expect(s.metrics().rival!.passed).toBeGreaterThanOrEqual(1)
+  })
+
+  it('추월 모드(맞춤): 좁혀 가던 라이벌은 목표를 다시 잡아도 그 자리에 있다', () => {
+    const s = new Session(course, 135, null, 'seed', 'chase')
+    s.followPace = true
+    // 목표보다 30% 빠르게 — 첫 라이벌은 45초쯤에 추월하고 둘째를 쫓는 중에 따라오기가 온다
+    const start = rowSession(s, 60, 1.3)
+    const { before, sync } = rowUntilSync(s, start, 1.3)
+    expect(sync).toMatchObject({ kind: 'follow', regrouped: false })
+    expect(s.baseSplit).toBeLessThan(110)
+    const v = s.metrics().rival!
+    expect(v.passed).toBe(1)
+    // 둘째 라이벌은 제 출발 거리(62m) 안쪽에 있었고, 맞춘 뒤에도 그 자리다 (1초 동안 좁힌 만큼만 다르다)
+    expect(before.rival!.gap).toBeGreaterThan(-(RIVAL_FIRST_LEAD + RIVAL_LEAD_STEP))
+    expect(Math.abs(v.gap - before.rival!.gap)).toBeLessThan(3)
+  })
+
+  it('추월 모드(맞춤): 쉬다 돌아오면 그동안 달아난 라이벌이 제 출발 거리 앞에서 기다린다 — 목표는 그대로다', () => {
+    const s = new Session(course, 135, null, 'seed', 'chase')
+    s.followPace = true
+    // 목표 페이스로 1분 — 첫 라이벌(6% 느림)을 10m 넘게 좁혔다
+    let at = rowSession(s, 60, 1)
+    expect(s.metrics().rival!.gap).toBeGreaterThan(-RIVAL_FIRST_LEAD + 8)
+    // 40초를 쉰다: 라이벌은 130m를 더 간다. 쉬는 동안에는 데려오지 않는다 — 데려와 봐야 곧바로 다시 멀어진다
+    at = restOn(s, at, 40)
+    expect(s.takePaceSync()).toBeNull()
+    expect(s.metrics().rival!.gap).toBeLessThan(-(RIVAL_FIRST_LEAD + 80))
+    // 다시 젓기 시작하면 곧 돌아온다
+    const { sync } = rowUntilSync(s, at, 1, 30, 0.5)
+    expect(sync).toMatchObject({ kind: 'follow', split: null, base: 135, regrouped: true })
+    expect(s.baseSplit).toBe(135)
+    expect(Math.abs(s.metrics().rival!.gap + RIVAL_FIRST_LEAD)).toBeLessThan(1)
+    expect(s.metrics().rival!.passed).toBe(0)
+  })
+
+  it('레가타 모드: 코스 끝에서 순위가 굳는다 — 이어 가는 동안(연장)에는 순위도 알림도 바뀌지 않는다', () => {
+    // 5분짜리로 줄인 코스. 끝에 닿아도 끝내지 않고 이어 간다 (main.ts의 handleCourseEnd처럼)
+    const s = new Session({ ...course, durationSec: 300 }, 135, null, 'seed', 'regatta')
+    s.holdAtEnd = true
+    let at = rowSession(s, 299, 1)
+    expect(s.metrics().regatta!.finished).toBe(false)
+    s.drainModeEvents()
+    at = rowOn(s, at, 1.5, 1)
+    expect(s.reachedEnd).toBe(true)
+    // 완주 순간의 지표(요약·기록이 쓰는 값)에 굳은 순위가 들어 있다
+    const final = s.metrics().regatta!
+    expect(final.finished).toBe(true)
+    expect(final.rank).toBe(final.placing)
+    expect(final.rank).toBe(1 + final.boats.filter(b => b.gap < 0).length)
+
+    s.extend(600)
+    // 쿨다운: 목표의 70%로 2분 — 세 척이 모두 지나가도 순위는 그대로고 순위 알림도 없다
+    at = rowOn(s, at, 120, 0.7)
+    const cool = s.metrics().regatta!
+    expect(cool.boats.every(b => b.gap < -REGATTA_RANK_MARGIN)).toBe(true)
+    expect(cool.rank).toBe(final.rank)
+    expect(cool.placing).toBe(final.placing)
+    expect(cool.placingTarget).toEqual(final.placingTarget)
+    expect(s.drainModeEvents().filter(e => e.kind === 'regatta-rank')).toHaveLength(0)
+  })
+
+  it('결투 모드: 코스 끝에서 세션이 늘어나면 미뤄 둔 도전자는 DUEL_AFTER_SYNC_SEC 뒤에 온다 — 완주 알림 위로 바로 나타나지 않는다', () => {
+    // 같은 seed로 먼저 본다: 첫 결투가 끝나고 다음 도전자가 올 시각
+    const probe = new Session(course, 135, null, 'seed', 'duel')
+    let pat = rowSession(probe, DUEL_FIRST_MIN - 1, 1)
+    while (probe.metrics().duel!.lastWon === null) pat = rowOn(probe, pat, 0.5, 1)
+    const nextAt = probe.elapsed + probe.metrics().duel!.countdown!
+
+    // 그 시각 5초 뒤에 끝나는 코스: 다음 도전자는 남은 시간이 모자라 오지 못한 채 끝에 닿는다
+    const duration = Math.ceil(nextAt) + 5
+    const s = new Session({ ...course, durationSec: duration }, 135, null, 'seed', 'duel')
+    s.holdAtEnd = true
+    let at = rowSession(s, duration - 1, 1)
+    expect(s.metrics().duel!.round).toBe(1)
+    expect(s.metrics().duel!.countdown).toBeNull()
+    at = rowOn(s, at, 1.5, 1)
+    expect(s.reachedEnd).toBe(true)
+    s.drainModeEvents()
+
+    const extendedAt = s.elapsed
+    s.extend(600)
+    // 늘어난 바로 다음 틱: 미뤄 둔 도전자는 아직 오지 않고, 남은 시간이 DUEL_AFTER_SYNC_SEC에서부터 줄어든다
+    at = rowOn(s, at, 0.5, 1)
+    expect(s.drainModeEvents()).toHaveLength(0)
+    expect(s.metrics().duel!.countdown).toBeCloseTo(extendedAt + DUEL_AFTER_SYNC_SEC - s.elapsed, 6)
+    at = rowOn(s, at, DUEL_AFTER_SYNC_SEC - 1.5, 1)
+    expect(s.drainModeEvents()).toHaveLength(0)
+    expect(s.metrics().duel!.round).toBe(1)
+    rowOn(s, at, 2, 1)
+    expect(s.drainModeEvents().map(e => e.kind)).toEqual(['duel-ready'])
+    expect(s.metrics().duel!.round).toBe(2)
   })
 })

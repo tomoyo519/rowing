@@ -192,6 +192,11 @@ export interface PaceSync {
   kind: PaceSyncKind
   /** 맞추기 직전의 차이 (m). +면 내가 앞서 있었다 */
   gap: number
+  /**
+   * 모드의 상대를 다시 세웠는지 (regroupModes) — 상어를 출발 거리 뒤에, 달아난 라이벌을 제 출발 거리 앞에,
+   * 레가타의 배들을 내 앞뒤 자리에, 결투 중인 도전자를 옆에. 클래식이거나 옮길 것이 없었으면 false
+   */
+  regrouped: boolean
 }
 
 /** 지금 속도를 어디서 얻었는지. 'distance'면 기기 페이스가 없거나 믿을 수 없어 거리 증가분으로 잰 것이다. */
@@ -306,8 +311,8 @@ export class Session {
   /**
    * 따라오기 (맞춤 티어): 켜면 페이스 보트가 PACE_FOLLOW_GAP_M 넘게 벌어질 때마다 내 페이스에 다시 맞춰 옆으로 데려온다.
    * 첫 자동 맞춤(autoPaceAt)이 걸려 있으면 그게 끝난 뒤부터 본다.
-   * 레가타·결투에는 페이스 보트가 보이지 않지만 같은 차이를 재고 있다 — 그만큼 벌어지면 목표가 내 페이스와 어긋난 것이니
-   * 목표를 다시 잡고 배들·도전자가 그 페이스에서 겨루게 한다 (regroupModes).
+   * 클래식 밖의 모드에는 페이스 보트가 보이지 않지만 같은 차이를 재고 있다 — 그만큼 벌어지면 목표가 내 페이스와 어긋난 것이니
+   * 목표를 다시 잡고 상어·라이벌·배들·도전자가 그 페이스에서 겨루게 한다 (regroupModes).
    */
   followPace = false
   /** 따라오기를 다시 시도할 수 있는 시각 (초) */
@@ -519,17 +524,24 @@ export class Session {
     const base = this.setBaseSplit(split * meanIntensityBetween(this.course.profile, end.t, rows[rows.length - 1]!.t))
     const gap = this.lead
     this.placeAlongside(kind !== 'calibrate')
-    this.regroupModes()
-    return { base, split, kind, gap }
+    return { base, split, kind, gap, regrouped: this.regroupModes() }
   }
 
   /**
-   * 목표 페이스를 내 페이스로 새로 잡았다 (자동 맞춤·따라오기·눈금 지킴). 그때까지 맞지 않는 목표로 달린 레가타의 배들과
-   * 결투 중인 도전자는 벌어진 거리를 버리고 내 옆에서 다시 겨룬다 — 클래식에서 페이스 보트를 옆으로 데려오는 것과 같다.
+   * 목표 페이스를 내 페이스로 새로 잡았다 (자동 맞춤·따라오기·눈금 지킴). 그때까지 상대는 맞지 않는 목표로 달렸으니
+   * 벌어진 거리를 버리고 제자리에서 다시 겨룬다 — 클래식에서 페이스 보트를 옆으로 데려오는 것과 같다.
+   * 상어는 출발 때처럼 선미 뒤 30m에, 달아난 라이벌은 제 출발 거리 앞에, 레가타의 배들은 내 앞뒤(지금 진행률의 자리)에,
+   * 결투 중인 도전자는 옆에 선다. 모두 새 목표 속도로 곧장 간다 (옛 목표의 속도가 관성으로 남아 있지 않게).
+   * @returns 상대를 옮겼는지 — 알림 문구에 쓴다
    */
-  private regroupModes() {
-    this.regatta?.regroup(this.chaseDistance)
-    this.duel?.regroup(this.chaseDistance)
+  private regroupModes(): boolean {
+    const target = this.paceScale * this.paceTarget()
+    let moved = false
+    if (this.shark) { this.shark.regroup(this.chaseDistance, this.elapsed, target); moved = true }
+    if (this.rival) moved = this.rival.regroup(this.chaseDistance, target)
+    if (this.regatta) { this.regatta.regroup(this.chaseDistance, target); moved = true }
+    if (this.duel) moved = this.duel.regroup(this.chaseDistance, target)
+    return moved
   }
 
   /**
@@ -552,6 +564,8 @@ export class Session {
   /**
    * 따라오기에서 페이스를 못 쟀을 때(돌아본 구간에 쉬었다): 지금 다시 젓고 있으면 목표는 그대로 두고 페이스 보트만 옆으로 데려온다.
    * 아직 쉬는 중이면 아무것도 하지 않는다 — 데려와 봐야 곧바로 다시 멀어진다.
+   * 추월 레이스의 라이벌은 페이스 보트처럼 내가 쉬는 동안 목표 속도로 달아났다 — 제 출발 거리 앞으로 다시 데려온다.
+   * (상어는 쉬는 동안 선미에 와 있을 뿐이고, 레가타의 배들은 고무줄에 걸려 이미 기다리고 있다.)
    */
   private rejoinPace(): PaceSync | null {
     const last = this.track[this.track.length - 1]
@@ -561,7 +575,7 @@ export class Session {
     if (((last.sd - from.sd) / (last.t - from.t)) * this.paceScale < PACE_SYNC_MIN_SPEED) return null
     const gap = this.lead
     this.placeAlongside(true)
-    return { base: this.baseSplit, split: null, kind: 'follow', gap }
+    return { base: this.baseSplit, split: null, kind: 'follow', gap, regrouped: this.rival?.regroup(this.chaseDistance) ?? false }
   }
 
   /** 자동 맞춤이 방금 일어났으면 그 결과를 한 번 돌려준다 (가져가면 비운다) */
@@ -652,9 +666,9 @@ export class Session {
     const gap = this.lead
     const base = this.setBaseSplit(mine * this.intensity)
     this.placeAlongside(false)
-    this.regroupModes()
+    const regrouped = this.regroupModes()
     this.autoPaceAt = Math.max(AUTO_PACE_AT_SEC, this.elapsed + AUTO_PACE_SKIP_SEC)
-    this.pendingPaceSync = { base, split: mine, kind: 'scale', gap }
+    this.pendingPaceSync = { base, split: mine, kind: 'scale', gap, regrouped }
   }
 
   /** 따로 연결한 심박 센서의 값. at은 샘플과 같은 performance.now() 기준 ms. */
@@ -1263,6 +1277,8 @@ export class Session {
     this.durationSec += sec
     this.extensions++
     this.reachedEnd = false
+    // 남은 시간이 모자라 미뤄 둔 도전자는 시간이 늘어난 바로 그 순간에 올 수 있다 — '완주' 알림이 지나간 뒤에 오게 한다
+    this.duel?.notBefore(this.elapsed + DUEL_AFTER_SYNC_SEC)
   }
 
   /** 진단 로그용: 받은 샘플 수, 평균 주기(Hz), 필드별 횟수 */

@@ -27,7 +27,7 @@ import { SharkScore } from './audio/sharkScore'
 import { loadGhost } from './game/ghost'
 import { createCoursePath, type CoursePath } from './game/coursePath'
 import {
-  DUEL_SEC, GAME_MODES, REGATTA_BOATS, gameModeById, josa, particle, type GameModeId, type ModeEvent,
+  DUEL_SEC, GAME_MODES, REGATTA_BOATS, SHARK_HEAD_START, gameModeById, josa, particle, type GameModeId, type ModeEvent,
 } from './game/modes'
 import type { RowerSource } from './types'
 import { Arcade } from './ui/arcade'
@@ -1117,10 +1117,10 @@ async function startRace() {
   // 출발 1분 30초에 내 페이스로 기준을 잡는다
   const autoSelected = selectedTier.id === AUTO_TIER_ID
   session.autoPaceAt = plan.measure ? AUTO_PACE_AT_SEC : null
-  // 맞춤(클래식)에서는 페이스 보트가 스스로 따라온다. 레가타·결투에서는 보이지 않는 그 페이스 보트가 90m 벌어지면
-  // (목표가 내 페이스와 한참 어긋났다 — 화면 페이스가 세션 중에 크게 변하는 기기) 목표를 다시 잡아 배들·도전자가 내 페이스에서 겨루게 한다.
-  // 상어·추월은 예전 그대로 목표를 다시 잡지 않는다
-  session.followPace = autoSelected && (selectedMode === 'classic' || selectedMode === 'regatta' || selectedMode === 'duel')
+  // 맞춤(클래식)에서는 페이스 보트가 스스로 따라온다. 다른 모드에서는 보이지 않는 그 페이스 보트가 90m 벌어지면
+  // (목표가 내 페이스와 한참 어긋났다 — 화면 페이스가 세션 중에 크게 변하는 기기) 목표를 다시 잡고
+  // 상어·라이벌·배들·도전자를 제자리에 다시 세워 내 페이스에서 겨루게 한다 (Session.regroupModes)
+  session.followPace = autoSelected
   syncPaceButtons()
   ambience.reset(`${session.weatherSeed}:ambience`)
   void ambience.prepare()
@@ -1289,16 +1289,24 @@ function applyPaceSync(r: PaceSync) {
   hud.setTotal(raceTotal)
   const target = `목표 ${formatSplitShort(r.base)}/500m`
   const side = '지금부터 나란히 갑니다'
-  // 상어·추월·결투에는 페이스 보트가 없다 — 바뀐 것은 목표 페이스(상어·라이벌·도전자의 속도 기준)뿐이다.
-  // 레가타의 배들은 맞지 않던 목표로 달려 벌어진 만큼을 버리고 내 옆에서 다시 겨룬다 (RegattaRace.regroup).
-  // 목표가 그대로면(쉬다 돌아와 보이지 않는 페이스 보트의 자리만 옮긴 따라오기) 이 모드들에서는 달라진 것이 없으니 알리지 않는다
-  const silent = session.mode !== 'classic' && r.split === null
+  // 클래식 밖의 모드에는 페이스 보트가 없다 — 바뀌는 것은 목표 페이스(상대의 속도 기준)와 상대의 자리다.
+  // 맞지 않던 목표로 벌어진 만큼을 버리고 상어는 30m 뒤에서, 달아난 라이벌은 제 출발 거리 앞에서,
+  // 레가타의 배들은 내 옆에서 다시 겨룬다 (Session.regroupModes).
+  // 목표도 상대의 자리도 그대로면(쉬다 돌아와 보이지 않는 페이스 보트의 자리만 옮긴 따라오기) 달라진 것이 없으니 알리지 않는다
+  const silent = session.mode !== 'classic' && r.split === null && !r.regrouped
+  const rivalLead = session.rival?.spec.lead ?? 0
+  /** 상대를 다시 세웠으면 그 말 — 목표 숫자 뒤에 붙인다 */
+  const again = !r.regrouped ? ''
+    : session.mode === 'shark' ? ` · 상어는 ${SHARK_HEAD_START}m 뒤에서 다시 쫓아옵니다`
+    : session.mode === 'chase' ? ` · 라이벌은 ${rivalLead}m 앞에서 다시 달립니다`
+    : session.mode === 'regatta' ? ' · 세 척도 옆에서 다시 겨룹니다' : ''
   const [title, sub] = r.kind === 'scale'
     ? ['목표를 로잉머신 페이스에 맞췄어요', `${target} · 로잉머신 화면과 같은 페이스로 봅니다`]
-    : session.mode === 'regatta'
-    ? ['목표 페이스를 내 페이스에 맞췄어요', `${target} · 세 척도 옆에서 다시 겨룹니다`]
     : session.mode !== 'classic'
-    ? ['목표 페이스를 내 페이스에 맞췄어요', target]
+    ? (r.split === null
+      // 쉬다 돌아왔다 (추월 레이스): 목표는 그대로고, 그동안 달아난 라이벌만 제 출발 거리 앞으로 돌아왔다
+      ? ['라이벌이 기다려 줬어요', `${rivalLead}m 앞에서 다시 달립니다 · ${target} 그대로`]
+      : ['목표 페이스를 내 페이스에 맞췄어요', `${target}${again}`])
     : r.kind === 'calibrate'
       ? ['페이스 보트를 내 페이스에 맞췄어요', `${target} · ${side}`]
       : r.kind === 'manual'
@@ -1314,7 +1322,7 @@ function applyPaceSync(r: PaceSync) {
   }
   appendBleLog({
     at: Date.now(), level: 'info', code: r.kind === 'scale' ? 'pace.scale-guard' : r.kind === 'calibrate' ? 'pace.auto' : r.kind === 'follow' ? 'pace.follow' : 'pace.sync',
-    message: `base=${r.base}s measured=${r.split === null ? '-' : `${r.split.toFixed(1)}s`} gap=${r.gap.toFixed(0)}m t=${session.elapsed.toFixed(0)}`,
+    message: `base=${r.base}s measured=${r.split === null ? '-' : `${r.split.toFixed(1)}s`} gap=${r.gap.toFixed(0)}m t=${session.elapsed.toFixed(0)} mode=${session.mode} regrouped=${r.regrouped ? 'yes' : 'no'}`,
   }, true)
 }
 
@@ -1490,7 +1498,7 @@ function handleModeEvent(e: ModeEvent) {
       cues.rivalContest(josa(e.name, '이', '가'))
       break
     case 'rival-overtake':
-      showModeToast(`추월! ${e.passed}명째`, `다음 라이벌 ‘${e.next}’${josa(e.next, '이', '가')} 앞에 나타났습니다`, 'win')
+      showModeToast(`추월! ${e.passed}명째`, `다음 라이벌 ‘${e.next}’${particle(e.next, '이', '가')} 앞에 나타났습니다`, 'win')
       cues.overtake(e.passed)
       break
     case 'regatta-rank':
@@ -1516,11 +1524,12 @@ function handleModeEvent(e: ModeEvent) {
       break
     case 'duel-result': {
       const margin = Math.abs(e.margin).toFixed(1)
+      // 다음 도전자의 빠르기는 실제로 바뀔 때만 말한다 — 배율이 상한·하한에 닿으면 이번과 같다
       if (e.won) {
-        showModeToast(`승리! ${e.wins}승 ${e.losses}패`, `‘${e.name}’${particle(e.name, '을', '를')} ${margin}m 차로 이겼어요 · 다음 도전자는 더 빠릅니다`, 'win')
+        showModeToast(`승리! ${e.wins}승 ${e.losses}패`, `‘${e.name}’${particle(e.name, '을', '를')} ${margin}m 차로 이겼어요${e.next === 'faster' ? ' · 다음 도전자는 더 빠릅니다' : ''}`, 'win')
         cues.duelWon(e.wins)
       } else {
-        showModeToast(`아쉽다! ${e.wins}승 ${e.losses}패`, `${margin}m 차 · 숨을 고르세요, 다음 도전자는 조금 느립니다`, 'danger')
+        showModeToast(`아쉽다! ${e.wins}승 ${e.losses}패`, `${margin}m 차 · 숨을 고르세요${e.next === 'slower' ? ', 다음 도전자는 조금 느립니다' : ''}`, 'danger')
         cues.duelLost()
       }
       break
@@ -1837,7 +1846,7 @@ function showSummary() {
       : modeSum
         ? [
           `<span class="delta ${modeSum.chip.tone}"><i>${modeSum.chip.glyph}</i><b class="num">${modeSum.chip.value}</b><span>${modeSum.chip.label}</span></span>`,
-          ...(m.regatta ? [deltaChipHtml(m.regatta.target.gap, 'm', `${m.regatta.target.name} 대비`)] : []),
+          ...(modeSum.versus ? [deltaChipHtml(modeSum.versus.gap, 'm', `${modeSum.versus.name} 대비`)] : []),
         ]
         : [deltaChipHtml(paceGap, 'm', '페이스 보트 대비')]
   // 목표 스플릿 대비는 페이스 보트와 같은 말이라 '평균 스플릿' 타일로 내렸고, 내 최고 대비는 배지(넘었을 때)와 다음 목표(못 미쳤을 때)가 말한다

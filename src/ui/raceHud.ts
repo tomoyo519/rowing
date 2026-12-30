@@ -33,6 +33,10 @@ export interface StrokeView {
 
 const BANK_MINI_OFFSET = 15
 const MINI_RING = '#0f1a24'
+/** 미니맵 강 띠의 기본 폭 (px) */
+const MINI_RIVER_PX = 13
+/** 미니맵에서 가장 큰 점의 반지름 + 테두리 (px) — 물을 레인 폭에 맞출 때 점이 물 밖으로 삐져나오지 않게 더한다 */
+const MINI_DOT_PAD = 6
 
 /**
  * '내 페이스로 맞추기' 단추를 띄우는 조건: 출발 뒤 이만큼(초) 지났고 페이스 보트와 이만큼(m) 벌어졌을 때.
@@ -453,12 +457,12 @@ export class RaceHud {
       this.setText('s-gap', `${rg >= 0 ? '▲' : '▼'} ${Math.abs(rg)} m`)
       this.setClass('gap-chip', `gap-chip glass ${rg >= 0 ? 'ahead' : 'behind'}`)
     } else if (m.regatta) {
-      // 지금 겨루는 배(바로 앞 배, 선두면 바로 뒤 배)와의 거리 — 칩의 이름이 그 배다
+      // 지금 겨루는 배(바로 앞 배, 선두면 바로 뒤 배)와의 거리 — 칩의 이름이 그 배다.
+      // 앞뒤는 순위 판정(t.ahead)을 따른다: 거리의 부호로 고르면 이력 폭 안에서 순위 칩과 다른 말을 한다
       const t = m.regatta.target
-      const tg = Math.round(t.gap)
       this.setText('gap-k', t.name)
-      this.setText('s-gap', `${tg >= 0 ? '▲' : '▼'} ${Math.abs(tg)} m`)
-      this.setClass('gap-chip', `gap-chip glass ${tg >= 0 ? 'ahead' : 'behind'}`)
+      this.setText('s-gap', `${t.ahead ? '▼' : '▲'} ${Math.abs(Math.round(t.gap))} m`)
+      this.setClass('gap-chip', `gap-chip glass ${t.ahead ? 'behind' : 'ahead'}`)
     } else if (m.duel) {
       // 결투 중에는 남은 시간과 도전자와의 거리, 그 밖에는 다음 도전자까지 남은 시간
       const d = m.duel
@@ -602,7 +606,28 @@ export class RaceHud {
     const river = ctx.createLinearGradient(0, 0, 0, size)
     river.addColorStop(0, venue.mini.river[0])
     river.addColorStop(1, venue.mini.river[1])
-    drawPath(0, river, 13)
+    if (m.regatta) {
+      // 레가타는 레인이 넷이라 바깥 레인이 강 중심에서 10m 떨어져 있다 — 좁은 띠 그대로면 바깥 두 척이 땅 위에 찍힌다.
+      // 그 레인의 점까지 물로 덮는다. 굵은 선으로 넓히면 강이 비스듬히 흐르는 곳에서 둑선 밖으로 넘치므로
+      // (둑선은 옆으로 민 길이고 선의 굵기는 길에 수직이다) 둑선처럼 옆으로 민 두 길 사이를 채운다 — 늘 둑선 안쪽이다
+      const half = Math.min(BANK_MINI_OFFSET, Math.max(...FLEET_LANE_OFFSETS.map(Math.abs)) + MINI_DOT_PAD / scaleSide)
+      // 앞뒤 끝은 원 밖까지 낸다 (뒤 130m·앞 500m) — 선과 달리 둥근 끝이 없어서, 짧으면 물이 원 안에서 뚝 끊겨 보인다
+      ctx.beginPath()
+      for (let along = -130, i = 0; along <= 500; along += 10, i++) {
+        const point = mapPoint(along, half)
+        if (i === 0) ctx.moveTo(point.x, point.y)
+        else ctx.lineTo(point.x, point.y)
+      }
+      for (let along = 500; along >= -130; along -= 10) {
+        const point = mapPoint(along, -half)
+        ctx.lineTo(point.x, point.y)
+      }
+      ctx.closePath()
+      ctx.fillStyle = river
+      ctx.fill()
+    } else {
+      drawPath(0, river, MINI_RIVER_PX)
+    }
     drawPath(0, 'rgba(255,255,255,.14)', 2)
     drawPath(BANK_MINI_OFFSET, venue.mini.bank, 1.2)
     drawPath(-BANK_MINI_OFFSET, venue.mini.bank, 1.2)
@@ -759,7 +784,7 @@ export class RaceHud {
       : m.rival
         ? `${m.rival.name} ${m.rival.gap >= 0 ? '+' : ''}${Math.round(m.rival.gap)}m`
         : m.regatta
-          ? `${m.regatta.rank}위, ${m.regatta.target.name} ${m.regatta.target.gap >= 0 ? '+' : ''}${Math.round(m.regatta.target.gap)}m`
+          ? `${m.regatta.rank}위, ${m.regatta.target.name} ${m.regatta.target.ahead ? '-' : '+'}${Math.abs(Math.round(m.regatta.target.gap))}m`
           : m.duel
             ? (m.duel.state === 'rest' ? `결투 ${m.duel.wins}승 ${m.duel.losses}패` : `${m.duel.name} ${m.duel.gap >= 0 ? '+' : ''}${Math.round(m.duel.gap)}m`)
             : `페이스 보트 ${m.gap >= 0 ? '+' : ''}${Math.round(m.gap)}m`

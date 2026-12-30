@@ -3,7 +3,7 @@ import { Session, AUTO_PACE_AT_SEC, PACE_FOLLOW_GAP_M } from './state'
 import type { PaceSync } from './state'
 import { COURSES } from './courses'
 import { thinCurve } from './history'
-import { REGATTA_LEASH_M, REGATTA_SIZE } from './modes'
+import { REGATTA_LEASH_M, REGATTA_SIZE, RIVAL_LEAD_MAX, SHARK_HEAD_START } from './modes'
 import type { GameModeId, ModeEvent } from './modes'
 import type { RowerSample } from '../types'
 
@@ -426,5 +426,108 @@ describe('실기기 흉내: 레가타·결투 (15분, 가운데 20초 쉼)', () 
     expect(results[0]!.won).toBe(true)
     // 이길수록 도전자가 빨라져(최대 ×1.12) 5%로는 다 이기지 못한다
     expect(results.some(r => !r.won)).toBe(true)
+  })
+})
+
+/**
+ * 상어 추격·추월 레이스 — 상대는 목표 페이스로 온다. 목표가 내 페이스와 어긋난 채로 두면 상어는 1km 뒤로 사라지거나 선미에 붙어 떨어지지 않고,
+ * 라이벌은 눈금 차이만큼 쏟아지듯 추월당하거나 수백 m 앞으로 달아난다. 맞춤 티어(자동 맞춤 + 따라오기)에서 상대가 곁에 남는지 본다.
+ */
+describe('실기기 흉내: 상어 추격·추월 레이스 (15분, 가운데 20초 쉼)', () => {
+  const standard: Console = t => ({ ...base(t), instantaneousPace: paceOf(t.speed), instantaneousPower: Math.round(2.8 * t.speed ** 3) })
+  const excider = () => EXCIDER['거리가 매 패킷 조금씩 오른다']!.make()
+  /** 맞춤 티어에 참고할 기록이 없을 때: 1분 30초에 내 페이스를 재고, 그 뒤로 따라오기 */
+  const auto = (s: Session) => { s.autoPaceAt = AUTO_PACE_AT_SEC; s.followPace = true }
+  /** 예전 동작: 1분 30초에 한 번 재고 그 뒤로는 목표를 다시 잡지 않는다 */
+  const measureOnly = (s: Session) => { s.autoPaceAt = AUTO_PACE_AT_SEC }
+  const REST_FROM = 15 * 60 / 2
+
+  function race(mode: 'shark' | 'chase', console_: Console, hz: number, speed: number, spm: number, prepare?: (s: Session) => void) {
+    const events: { t: number; e: ModeEvent }[] = []
+    const syncs: { t: number; r: PaceSync }[] = []
+    /** 알림마다: 상어까지의 거리(상어 추격) 또는 라이벌 대비(추월 레이스, 음수면 라이벌이 앞) (m) */
+    const gaps: { t: number; gap: number }[] = []
+    const { s } = ride(console_, hz, 15, true, speed, spm, prepare, {
+      mode, seed: 'race',
+      watch: x => {
+        for (const e of x.drainModeEvents()) events.push({ t: x.elapsed, e })
+        const r = x.takePaceSync()
+        if (r) syncs.push({ t: x.elapsed, r })
+        const m = x.metrics()
+        if (m.shark) gaps.push({ t: x.elapsed, gap: m.shark.gap })
+        if (m.rival) gaps.push({ t: x.elapsed, gap: m.rival.gap })
+      },
+    })
+    const bites = events.filter(x => x.e.kind === 'shark-bite').map(x => x.t)
+    return { s, events, syncs, gaps, bites }
+  }
+
+  it('상어 · EXCIDER(맞춤): 목표를 다시 잡을 때마다 상어가 30m 뒤로 돌아온다 — 1km 뒤로 사라지지 않는다', () => {
+    const { s, syncs, gaps } = race('shark', excider(), 1, EXCIDER_SPEED, EXCIDER_SPM, auto)
+    // 목표는 눈금 지킴 → 자동 맞춤 → 따라오기로 화면 페이스를 따라간다 (끝날 무렵 5:20대)
+    expect(syncs.map(x => x.r.kind).slice(0, 2)).toEqual(['scale', 'calibrate'])
+    const rebased = syncs.filter(x => x.r.split !== null)
+    expect(rebased.filter(x => x.r.kind === 'follow').length).toBeGreaterThanOrEqual(2)
+    expect(Math.abs(s.baseSplit - exciderPace(890))).toBeLessThan(40)
+    // 그때마다 상어는 출발 거리 뒤에 다시 선다
+    for (const x of rebased) {
+      expect(x.r.regrouped).toBe(true)
+      const next = gaps.find(g => g.t >= x.t)!
+      expect(Math.abs(next.gap - SHARK_HEAD_START)).toBeLessThan(2)
+    }
+    // 자동 맞춤 뒤로 상어는 뒤 보기에 잡히는 거리 언저리를 벗어나지 않는다 (따라오기가 재는 90m + 출발 거리 30m + 허용 범위 안에서 벌어진 만큼)
+    const after = gaps.filter(g => g.t > AUTO_PACE_AT_SEC + 5).map(g => g.gap)
+    expect(Math.max(...after)).toBeLessThan(2 * PACE_FOLLOW_GAP_M)
+
+    // 따라오기가 없으면(예전 동작) 화면 페이스가 빨라지는 만큼 상어가 처져 끝날 때는 1km 뒤다 — 추격이 아니다
+    const before = race('shark', excider(), 1, EXCIDER_SPEED, EXCIDER_SPM, measureOnly)
+    expect(before.s.metrics().shark!.gap).toBeGreaterThan(1000)
+  })
+
+  it('상어 · 표준 콘솔(맞춤): 목표가 오늘 페이스보다 15% 빠르면 따라오기가 목표를 내려 잡고, 40초마다 물리던 것이 멈춘다', () => {
+    // 지난 기록에서 온 목표(2:15)가 오늘은 벅차다: 2:39로 젓는다
+    const { s, syncs, bites } = race('shark', standard, 2, TRUE_SPEED * 0.85, SPM, x => { x.followPace = true })
+    const first = syncs[0]!
+    expect(first.r).toMatchObject({ kind: 'follow', regrouped: true })
+    expect(first.r.split).not.toBeNull()
+    expect(first.t).toBeGreaterThan(120)
+    expect(first.t).toBeLessThan(240)
+    expect(Math.abs(s.baseSplit - TARGET / 0.85)).toBeLessThan(4)
+    // 목표를 내리기 전에는 40초마다 물렸다
+    expect(bites.filter(t => t < first.t).length).toBeGreaterThanOrEqual(3)
+    // 내린 뒤로는 쉬기 전까지(4분 반) 한 번도 물리지 않는다. 그 뒤에는 쉬는 동안 물리고, 가까이 붙은 상어가 덮칠 때 한 번 더 물릴 수 있다
+    expect(bites.filter(t => t > first.t && t < REST_FROM)).toHaveLength(0)
+
+    // 고정 티어(따라오기 없음)에서는 끝까지 40초마다 물린다
+    const fixed = race('shark', standard, 2, TRUE_SPEED * 0.85, SPM)
+    expect(fixed.syncs).toHaveLength(0)
+    expect(fixed.bites.length).toBeGreaterThan(20)
+    expect(bites.length).toBeLessThan(fixed.bites.length / 2)
+  })
+
+  it('추월 · EXCIDER(맞춤): 추월이 눈금 차이로 쏟아지지 않고, 라이벌이 수백 m 앞으로 달아나지도 않는다', () => {
+    const { s, gaps } = race('chase', excider(), 1, EXCIDER_SPEED, EXCIDER_SPM, auto)
+    const passed = s.metrics().rival!.passed
+    // 목표가 화면 페이스를 따라가므로 라이벌은 '내 페이스의 94~104%'로 남는다 — 15분에 몇 명을 제치는 싸움이다
+    expect(passed).toBeGreaterThanOrEqual(2)
+    expect(passed).toBeLessThanOrEqual(8)
+    // 라이벌은 늘 따라잡을 수 있는 거리 안이다 (가장 먼 출발 거리 100m + 따라오기가 재는 90m)
+    const after = gaps.filter(g => g.t > AUTO_PACE_AT_SEC + 5).map(g => g.gap)
+    expect(Math.min(...after)).toBeGreaterThan(-(RIVAL_LEAD_MAX + PACE_FOLLOW_GAP_M))
+
+    // 따라오기가 없으면(예전 동작) 화면 페이스가 빨라질수록 라이벌이 처져, 30초에 한 명씩 지나간다
+    const before = race('chase', excider(), 1, EXCIDER_SPEED, EXCIDER_SPM, measureOnly)
+    expect(before.s.metrics().rival!.passed).toBeGreaterThanOrEqual(12)
+  })
+
+  it('추월 · 표준 콘솔(맞춤): 목표보다 15% 느리게 저어도 자동 맞춤이 달아난 라이벌을 다시 앞에 세운다 — 고정 티어에서는 400m 앞으로 사라진다', () => {
+    const { s, syncs } = race('chase', standard, 2, TRUE_SPEED * 0.85, SPM, auto)
+    // 1분 30초: 목표가 내 페이스로 내려오고, 80m 앞까지 달아났던 첫 라이벌이 제 출발 거리(50m) 앞에 다시 선다
+    expect(syncs[0]!.r).toMatchObject({ kind: 'calibrate', regrouped: true })
+    expect(s.metrics().rival!.passed).toBeGreaterThanOrEqual(1)
+
+    const fixed = race('chase', standard, 2, TRUE_SPEED * 0.85, SPM)
+    expect(fixed.s.metrics().rival!.passed).toBe(0)
+    expect(fixed.s.metrics().rival!.gap).toBeLessThan(-300)
   })
 })

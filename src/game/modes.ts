@@ -9,6 +9,8 @@
  *
  * 모두 **목표 페이스(페이스 보트 속도)를 기준**으로 움직여서, 코스의 구간 강도가 그대로 적용된다 —
  * 회복 구간에선 상어도 느려지고, 라이벌도 함께 쉰다. 상대보다 빠른지 느린지는 결국 목표 대비 내 페이스다.
+ * 그래서 세션이 레이스 중에 목표를 내 페이스로 새로 잡으면(맞춤 티어의 자동 맞춤·따라오기, 눈금 지킴) 그때까지 벌어진 거리는
+ * 실력 차가 아니다 — 모드마다 regroup()이 상대를 제자리에 다시 세운다 (클래식에서 페이스 보트를 옆으로 데려오는 것과 같다).
  *
  * 순수 로직이라 three·DOM 없이 테스트한다. 3D 배치는 view.ts, 숫자·알림은 raceHud.ts·main.ts가 맡는다.
  */
@@ -96,8 +98,8 @@ export type ModeEvent =
   | { kind: 'duel-ready'; name: string; round: number }
   /** 결투 시작 */
   | { kind: 'duel-go'; name: string; round: number }
-  /** 결투가 끝났다. margin은 내가 앞선 거리 (m, 졌으면 음수) */
-  | { kind: 'duel-result'; name: string; won: boolean; margin: number; wins: number; losses: number }
+  /** 결투가 끝났다. margin은 내가 앞선 거리 (m, 졌으면 음수). next는 다음 도전자가 이번보다 빠른지 — 배율이 상한·하한에 닿아 있으면 same */
+  | { kind: 'duel-result'; name: string; won: boolean; margin: number; wins: number; losses: number; next: 'faster' | 'slower' | 'same' }
 
 // ── 공용 ────────────────────────────────────────────────────
 
@@ -148,6 +150,8 @@ export const SHARK_RETREAT_FACTOR = 0.35
 export const SHARK_INERTIA_SEC = 1.2
 /** 이 거리(m) 안으로 들어오면 위험도가 0에서 1로 오른다 — 출발 거리와 같아서 출발선에선 0이다 */
 export const SHARK_DANGER_RANGE = SHARK_HEAD_START
+/** 상어를 다시 세운 뒤(regroup) 이만큼(초) 동안은 덮치기를 예고하지 않는다 — 목표를 맞췄다는 알림과 겹치지 않게 */
+export const SHARK_REGROUP_QUIET_SEC = 10
 
 export type SharkState = 'cruise' | 'warn' | 'surge' | 'retreat'
 
@@ -193,6 +197,27 @@ export class SharkChase {
 
   private scheduleNext(elapsed: number) {
     this.nextSurgeAt = elapsed + SHARK_SURGE_GAP_MIN + this.random() * (SHARK_SURGE_GAP_MAX - SHARK_SURGE_GAP_MIN)
+  }
+
+  /**
+   * 상어를 출발 때의 자리(내 선미 뒤 SHARK_HEAD_START)에 다시 둔다.
+   *
+   * 레이스 중에 목표 페이스를 내 페이스로 새로 잡았을 때 쓴다 (맞춤 티어의 자동 맞춤·따라오기, 페이스 눈금이 다른 기기의 눈금 지킴).
+   * 그때까지 상어는 맞지 않는 목표로 헤엄쳤다 — 목표가 느렸으면 한참 뒤처져 더는 위협이 아니고, 빨랐으면 선미에 붙어 떨어지지 않는다.
+   * 어느 쪽이든 새 목표에서는 그 거리가 그대로 굳는다 (상어는 목표 속도로 오니까). 클래식에서 페이스 보트를 옆으로 데려오는 것과 같다.
+   * 덮치던 중이면 그만두고 다음 덮치기를 새로 잡는다. 잡힌 횟수와 가장 멀리 떨어뜨린 거리는 그대로 둔다.
+   * @param elapsed     세션 시계 (초)
+   * @param targetSpeed 새 목표 속도 (m/s). 주면 곧장 그 속도로 헤엄친다 — 관성으로 붙기를 기다리면 그동안 옛 속도만큼 다가오거나 처진다
+   */
+  regroup(playerDistance: number, elapsed: number, targetSpeed?: number) {
+    this.distance = playerDistance - SHARK_BITE_REACH - SHARK_HEAD_START
+    if (targetSpeed !== undefined) this.speed = Math.max(0, targetSpeed) * SHARK_CRUISE_FACTOR
+    if (this.state !== 'cruise') {
+      this.state = 'cruise'
+      this.scheduleNext(elapsed)
+    } else {
+      this.nextSurgeAt = Math.max(this.nextSurgeAt, elapsed + SHARK_REGROUP_QUIET_SEC + SHARK_WARN_SEC)
+    }
   }
 
   /**
@@ -355,6 +380,22 @@ export class RivalChase {
 
   get contesting() { return this.contestEndsAt >= 0 }
 
+  /**
+   * 라이벌이 제 출발 거리(spec.lead)보다 멀리 달아나 있으면 그 거리 앞에 다시 세운다. 그보다 가까우면 그대로 둔다 — 내가 좁힌 거리다.
+   *
+   * 레이스 중에 목표 페이스를 내 페이스로 새로 잡았을 때(맞춤 티어의 자동 맞춤·따라오기, 눈금 지킴), 그리고 쉬다 돌아왔을 때(따라오기) 쓴다.
+   * 맞지 않는 목표로, 또는 내가 쉬는 동안 벌어진 거리는 같은 페이스로는 끝까지 못 좁힌다 — 남은 레이스가 추월 레이스가 아니게 된다.
+   * 추월한 수와 라이벌의 차례(속도 배율), 한 번뿐인 버티기는 그대로다.
+   * @param targetSpeed 새 목표 속도 (m/s). 주면 곧장 그 속도(× 제 배율)로 젓는다 — 관성으로 붙기를 기다리면 그동안 옛 속도만큼 달아난다
+   * @returns 라이벌을 옮겼는지 (화면에 보이는 m 단위로 달라지지 않으면 옮기지 않는다)
+   */
+  regroup(playerDistance: number, targetSpeed?: number): boolean {
+    if (targetSpeed !== undefined) this.speed = Math.max(0, targetSpeed) * this.spec.factor
+    if (this.distance - playerDistance < this.spec.lead + 0.5) return false
+    this.distance = playerDistance + this.spec.lead
+    return true
+  }
+
   update(dt: number, elapsed: number, targetSpeed: number, playerDistance: number): ModeEvent[] {
     const events: ModeEvent[] = []
     const base = Math.max(0, targetSpeed)
@@ -451,7 +492,11 @@ export const REGATTA_RANK_MARGIN = 2
 export const REGATTA_LEASH_M = 20
 /** 출발 뒤 이 시간(초) 동안은 순위 변화를 알리지 않는다 — 출발선에서는 모두가 한 줄이다 */
 export const REGATTA_SETTLE_SEC = 20
-/** 이 시각(초)부터의 순위만 '가장 높았던 순위'로 친다 — 출발 직후에 잠깐 앞선 것은 빼고 */
+/**
+ * 이 시각(초)부터의 순위만 '가장 높았던 순위'로 친다 — 출발 직후에 잠깐 앞선 것은 빼고.
+ * 그 순위는 확실히(REGATTA_RANK_MARGIN 넘게) 제친 배만 뒤로 센다: 출발선에서는 어느 배도 아직 '앞'으로 판정되지 않아
+ * 순위가 1위로 시작하므로, 판정된 순위를 그대로 기억하면 한 번도 앞선 적 없는 사람에게 '한때 1위'라고 하게 된다.
+ */
 export const REGATTA_BEST_FROM_SEC = 60
 
 const smoothstep = (t: number) => {
@@ -498,15 +543,28 @@ export interface RegattaBoatView {
 }
 
 export interface RegattaView {
-  /** 내 순위 (1 ~ size) */
+  /**
+   * 내 순위 (1 ~ size). 레이스 중에는 REGATTA_RANK_MARGIN만큼 이력이 있는 값이고,
+   * 결승선을 지난 뒤에는 그 순간의 실제 자리(placing)로 굳는다
+   */
   rank: number
   size: number
   /** REGATTA_BOATS 순서 그대로 — 레인이 고정이라 순위로 정렬하지 않는다 */
   boats: RegattaBoatView[]
-  /** 지금 겨루는 상대: 바로 앞 배. 내가 선두면 바로 뒤 배. gap은 내 중심 − 그 배 중심 (m) */
-  target: { name: string; gap: number }
-  /** 출발 1분 뒤부터 가장 높았던 순위. 아직 1분이 안 됐으면 지금 순위 */
+  /**
+   * 지금 겨루는 상대: 바로 앞 배. 내가 선두면 바로 뒤 배. ahead는 순위 판정에서 그 배가 내 앞인지.
+   * gap은 내 중심 − 그 배 중심 (m)인데 부호를 ahead에 맞춘다 (앞이면 0 이하, 뒤면 0 이상) — 순위에 이력이 있어서
+   * 그 폭 안에서는 '뒤 배'가 실제로는 반 뼘 앞일 수 있고, 그대로 쓰면 순위와 거리가 서로 다른 말을 한다
+   */
+  target: { name: string; gap: number; ahead: boolean }
+  /** 출발 1분 뒤부터 가장 높았던 순위 (확실히 제친 배만 뒤로 센다). 아직 1분이 안 됐으면 지금 순위 */
   bestRank: number
+  /** 이력 없이 실제 자리로 매긴 순위 — 결승선을 지났으면 그 순간의 값. 완주한 레이스의 요약·기록은 이 값을 쓴다 */
+  placing: number
+  /** placing으로 본 상대: 바로 앞 배, 내가 선두면 바로 뒤 배. gap은 내 중심 − 그 배 중심 (m, 부호 그대로) */
+  placingTarget: { name: string; gap: number }
+  /** 결승선(코스의 끝)을 지났는지 — 지난 뒤(연장)에는 순위가 바뀌지 않는다 */
+  finished: boolean
 }
 
 interface RegattaBoat {
@@ -529,6 +587,8 @@ export class RegattaRace {
   private surged = false
   /** 마지막으로 받은 코스 진행률 — regroup()이 배들을 그 지점의 자리에 다시 세운다 */
   private progress = 0
+  /** 결승선(코스의 끝)을 지난 순간의 결과. 그 뒤(연장)로는 순위를 다시 매기지 않는다 */
+  private final: { rank: number; target: { name: string; gap: number } } | null = null
 
   constructor(seed = 'regatta') {
     const random = seededRandom(`${seed}:regatta`)
@@ -548,6 +608,7 @@ export class RegattaRace {
     this.best = 0
     this.surged = false
     this.progress = 0
+    this.final = null
     for (const b of this.boats) {
       b.distance = playerDistance
       b.speed = 0
@@ -560,16 +621,28 @@ export class RegattaRace {
    *
    * 레이스 중에 목표 페이스를 내 페이스로 새로 잡았을 때(맞춤 티어의 1분 30초 자동 맞춤과 따라오기, 페이스 눈금이 다른 기기의 눈금 지킴) 쓴다 —
    * 그때까지 배들은 맞지 않는 목표로 달렸으니 벌어진 거리는 실력 차가 아니다. 클래식에서 페이스 보트를 옆으로 데려오는 것과 같다.
-   * 순위는 조용히 다시 매기고(사건 없음) 그 전의 최고 순위도 버린다.
+   * 순위는 조용히 다시 매기고(사건 없음) 그 전의 최고 순위도 버린다. 결승선을 지난 뒤(연장)라면 자리만 다시 잡는다 — 순위는 이미 굳었다.
+   * @param targetSpeed 새 목표 속도 (m/s). 주면 기준선이 곧장 그 속도로 간다 — 관성으로 붙기를 기다리면 그동안 옛 속도만큼 무리가 앞서거나 처진다
    */
-  regroup(playerDistance: number) {
+  regroup(playerDistance: number, targetSpeed?: number) {
     this.ref = playerDistance
+    if (targetSpeed !== undefined) this.refSpeed = Math.max(0, targetSpeed)
     for (const b of this.boats) {
       b.distance = this.ref + regattaOffset(b.style, this.progress, b.scale, b.phase)
       b.ahead = playerDistance - b.distance < 0
     }
+    if (this.final) return
     this.rank = 1 + this.boats.filter(b => b.ahead).length
     this.best = 0
+  }
+
+  /** 이력 없이 실제 자리로 매긴 순위와 그 기준의 상대 (바로 앞 배, 내가 선두면 바로 뒤 배) */
+  private placingAt(playerDistance: number): { rank: number; target: { name: string; gap: number } } {
+    const gaps = this.boats.map(b => ({ name: b.name, gap: playerDistance - b.distance }))
+    const front = gaps.filter(b => b.gap < 0).sort((a, b) => b.gap - a.gap)[0]
+    const back = gaps.filter(b => b.gap >= 0).sort((a, b) => a.gap - b.gap)[0]
+    const target = front ?? back ?? gaps[0]!
+    return { rank: 1 + gaps.filter(b => b.gap < 0).length, target: { name: target.name, gap: target.gap } }
   }
 
   /**
@@ -605,14 +678,28 @@ export class RegattaRace {
       else if (!b.ahead && gap < -REGATTA_RANK_MARGIN) { b.ahead = true; changed = b }
     }
 
-    const rank = 1 + this.boats.filter(b => b.ahead).length
-    if (rank !== this.rank) {
-      if (changed && elapsed >= REGATTA_SETTLE_SEC) {
-        events.push({ kind: 'regatta-rank', rank, previous: this.rank, name: changed.name })
+    // 결승선을 지난 뒤(연장)에는 순위를 다시 매기지 않는다 — 배들은 계속 옆에서 가지만 레이스는 끝났다.
+    // (쿨다운으로 늦추는 사람에게 '3위로 밀렸어요'라고 하면 안 되고, 기록에 남는 순위와 화면의 순위가 달라져도 안 된다)
+    if (!this.final) {
+      const rank = 1 + this.boats.filter(b => b.ahead).length
+      if (rank !== this.rank) {
+        if (changed && elapsed >= REGATTA_SETTLE_SEC) {
+          events.push({ kind: 'regatta-rank', rank, previous: this.rank, name: changed.name })
+        }
+        this.rank = rank
       }
-      this.rank = rank
+      if (elapsed >= REGATTA_BEST_FROM_SEC) {
+        const clear = 1 + this.boats.filter(b => playerDistance - b.distance < REGATTA_RANK_MARGIN).length
+        this.best = this.best === 0 ? clear : Math.min(this.best, clear)
+      }
+      if (progress >= 1) {
+        // 결승선: 실제 자리로 순위를 매겨 굳힌다. 레이스 중의 순위는 이력(REGATTA_RANK_MARGIN) 때문에 반 뼘 차 승부에서
+        // 실제와 다를 수 있다 — 1m 뒤져 들어온 사람에게 우승이라고 하면 안 된다. 앞뒤 판정도 그 자리에 맞춘다
+        this.final = this.placingAt(playerDistance)
+        this.rank = this.final.rank
+        for (const b of this.boats) b.ahead = playerDistance - b.distance < 0
+      }
     }
-    if (elapsed >= REGATTA_BEST_FROM_SEC) this.best = this.best === 0 ? this.rank : Math.min(this.best, this.rank)
 
     if (!this.surged && progress >= REGATTA_CLOSER_SURGE_AT) {
       this.surged = true
@@ -626,16 +713,20 @@ export class RegattaRace {
     const boats = this.boats.map(b => ({
       name: b.name, style: b.style, gap: playerDistance - b.distance, ahead: b.ahead, speed: b.speed,
     }))
-    // 앞에 있는 배 가운데 가장 가까운 배(gap이 가장 큰 음수 아닌 쪽), 없으면 뒤에서 가장 가까운 배
+    // 앞에 있는 배 가운데 가장 가까운 배(gap이 가장 큰 쪽), 없으면 뒤에서 가장 가까운 배
     const front = boats.filter(b => b.ahead).sort((a, b) => b.gap - a.gap)[0]
     const back = boats.filter(b => !b.ahead).sort((a, b) => a.gap - b.gap)[0]
     const target = front ?? back ?? boats[0]!
+    const placed = this.final ?? this.placingAt(playerDistance)
     return {
       rank: this.rank,
       size: REGATTA_SIZE,
       boats,
-      target: { name: target.name, gap: target.gap },
-      bestRank: this.best === 0 ? this.rank : this.best,
+      target: { name: target.name, gap: target.ahead ? Math.min(target.gap, 0) : Math.max(target.gap, 0), ahead: target.ahead },
+      bestRank: this.best === 0 ? this.rank : Math.min(this.best, this.rank),
+      placing: placed.rank,
+      placingTarget: placed.target,
+      finished: this.final !== null,
     }
   }
 }
@@ -663,14 +754,20 @@ export const DUEL_FACTOR_MIN = 1.02
 export const DUEL_FACTOR_MAX = 1.12
 /** 도전자는 이만큼(m) 뒤에서 나타나 DUEL_READY_SEC 동안 옆으로 올라온다 */
 export const DUEL_ENTRY_BEHIND = 14
-/** 결투가 끝난 도전자는 이 배율로 힘을 빼고 뒤로 처지다가 DUEL_FADE_BEHIND(m) 뒤에서 사라진다 */
+/**
+ * 결투가 끝난 도전자는 이 배율로 힘을 빼고 뒤로 처지다가 DUEL_FADE_BEHIND(m) 뒤에서 사라진다.
+ * 배율은 목표 속도와 내 속도 가운데 느린 쪽에 곱한다 — 목표 속도로만 재면 내가 쉴 때 힘 뺀 도전자가 나를 다시 앞질러 달아난다.
+ */
 export const DUEL_LEAVE_FACTOR = 0.55
 export const DUEL_FADE_BEHIND = 120
 /** 도전자 속도가 목표에 붙는 관성 (초) */
 export const DUEL_INERTIA_SEC = 1.5
 /** 남은 시간이 이보다 짧으면 새 결투를 걸지 않는다 — 올라오는 시간 + 결투 + 여유 */
 export const DUEL_MIN_TAIL_SEC = DUEL_READY_SEC + DUEL_SEC + 4
-/** 세션이 목표 페이스를 새로 잡으면(자동 맞춤·따라오기) 그 뒤 이만큼(초)이 지나야 도전자가 온다 — 맞췄다는 알림과 겹치지 않게 */
+/**
+ * 세션이 목표 페이스를 새로 잡으면(자동 맞춤·따라오기) 그 뒤 이만큼(초)이 지나야 도전자가 온다 — 맞췄다는 알림과 겹치지 않게.
+ * 코스 끝에서 세션이 늘어날 때도 같다: 남은 시간이 모자라 미뤄 둔 도전자가 '완주' 알림 위로 바로 나타나면 안 된다.
+ */
 export const DUEL_AFTER_SYNC_SEC = 10
 
 /** rest: 도전자 없음 · ready: 뒤에서 올라오는 중 · go: 결투 중 · leave: 끝나고 뒤로 처지는 중 */
@@ -762,9 +859,14 @@ export class SprintDuel {
   /**
    * 결투 중에 목표 페이스가 새로 잡혔다(눈금 지킴). 그때까지 벌어진 거리는 맞지 않는 목표 탓이니 도전자를 다시 옆에 세운다 —
    * 시계는 그대로 가고, 남은 시간으로 승부를 낸다. 결투 중이 아니면 아무것도 하지 않는다.
+   * @param targetSpeed 새 목표 속도 (m/s). 주면 도전자가 곧장 그 속도(× 제 배율)로 젓는다
+   * @returns 도전자를 옮겼는지
    */
-  regroup(playerDistance: number) {
-    if (this.state === 'go') this.distance = playerDistance
+  regroup(playerDistance: number, targetSpeed?: number): boolean {
+    if (this.state !== 'go') return false
+    this.distance = playerDistance
+    if (targetSpeed !== undefined) this.speed = Math.max(0, targetSpeed) * this.factor
+    return true
   }
 
   /**
@@ -813,6 +915,7 @@ export class SprintDuel {
       if (elapsed >= this.goEndsAt) {
         const margin = playerDistance - this.distance
         const won = margin >= 0
+        const before = this.factor
         if (won) {
           this.wins++
           this.streak++
@@ -822,14 +925,19 @@ export class SprintDuel {
           this.streak = 0
           this.factor = Math.max(DUEL_FACTOR_MIN, this.factor - DUEL_FACTOR_LOSS_STEP)
         }
+        // 배율이 상한·하한에 닿아 있으면 다음 도전자는 이번과 같은 빠르기다 — 알림이 '더 빠릅니다'라고 하면 안 된다
+        const change = this.factor - before
+        const next = change > 1e-9 ? 'faster' : change < -1e-9 ? 'slower' : 'same'
         this.lastWon = won
         this.state = 'leave'
         this.sprintEndedAt = elapsed
         this.nextReadyAt = elapsed + DUEL_REST_MIN + this.random() * (DUEL_REST_MAX - DUEL_REST_MIN)
-        events.push({ kind: 'duel-result', name: this.name, won, margin, wins: this.wins, losses: this.losses })
+        events.push({ kind: 'duel-result', name: this.name, won, margin, wins: this.wins, losses: this.losses, next })
       }
     } else if (this.state === 'leave') {
-      this.speed += (target * DUEL_LEAVE_FACTOR - this.speed) * (1 - Math.exp(-dt / DUEL_INERTIA_SEC))
+      // 힘을 뺀 도전자는 나보다 빨리 가지 않는다 — 내가 쉬면 함께 느려져 그 자리에 남는다
+      const want = Math.min(target, this.playerSpeed) * DUEL_LEAVE_FACTOR
+      this.speed += (want - this.speed) * (1 - Math.exp(-dt / DUEL_INERTIA_SEC))
       this.distance += this.speed * dt
       if (playerDistance - this.distance > DUEL_FADE_BEHIND) this.state = 'rest'
     }

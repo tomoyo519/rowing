@@ -5,6 +5,7 @@
 // 상어: 출발 뒤 30m → 14m → 5m(경고) → 물림, 뒤 보기 창. 추월: 라이벌 50m 앞 → 버팀 → 추월. 요약과 기록 꼬리표.
 // 레가타: 출발선의 네 척 → 무리 속(돌격형 앞·스퍼트형 뒤) → 순위 상승 → 스퍼트에 밀림. 결투: 도전자 등장 → 출발 → 결투 중 → 결과.
 // 상어·라이벌·배들의 위치는 window.__rowing(DEV 전용) 훅으로 옮긴다 — 실제 시간으로 기다리면 몇 분씩 걸린다.
+// 맞춤 티어의 따라오기(목표를 내 페이스로 다시 잡기) 알림도 같은 훅으로 낸다: 상대를 다시 세우고(regroup) 그 결과를 세션에 넣어 준다.
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 
@@ -46,6 +47,29 @@ const shot = n => page.screenshot({ path: `${out}/mode-${tag}-${n}.png` })
 const intensity = v => page.locator('#sim-intensity').evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })) }, v)
 const ev = fn => page.evaluate(fn)
 const cycleCamera = () => ev(() => window.__rowing.view.cycleCamera())
+/**
+ * 알림이 뜬 화면을 찍는다. 소프트웨어 GL에서는 한 장 찍는 데 몇 초가 걸려 그 사이에 알림(2.6초)이 사라지기도 한다 —
+ * 앱이 그 알림을 띄운 것(제목)을 확인하고, 앱의 타이머가 끈 뒤에 다시 켜 둔 채로 찍는다 (찍는 도중에 꺼지지 않게).
+ */
+const toastShot = async (name, title) => {
+  await page.waitForFunction(t => document.getElementById('mode-toast-t').textContent.includes(t), title, { timeout: 20000 })
+  await page.waitForFunction(() => !document.getElementById('mode-toast').classList.contains('on'), null, { timeout: 20000 })
+  const shown = await ev(() => { const el = document.getElementById('mode-toast'); el.classList.add('on'); return document.getElementById('mode-toast-t').textContent })
+  if (!shown.includes(title)) console.log(`toast replaced before ${name}:`, shown)
+  await shot(name)
+}
+/**
+ * 따라오기가 방금 일어난 것처럼 만든다 — 상대를 다시 세우고(세션이 하는 것과 같은 regroup) 그 결과를 넣어 알림을 띄운다.
+ * @param rebased 목표를 새로 잡았는지 (false면 쉬다 돌아와 자리만 옮긴 경우)
+ */
+const followSync = rebased => page.evaluate(rebased => {
+  const s = window.__rowing.session
+  const m = s.metrics()
+  let regrouped = false
+  if (s.shark && rebased) { s.shark.regroup(s.chased, s.elapsed, m.paceSpeed); regrouped = true }
+  if (s.rival) regrouped = s.rival.regroup(s.chased, rebased ? m.paceSpeed : undefined)
+  s.pendingPaceSync = { base: s.baseSplit, split: rebased ? s.baseSplit : null, kind: 'follow', gap: rebased ? 95 : -95, regrouped }
+}, rebased)
 
 await page.click('#btn-history'); await page.waitForTimeout(300)
 await shot('history')
@@ -97,6 +121,15 @@ if (scenes.has('shark')) {
   await shot('shark-bite-side')
   await cycleCamera(); await page.waitForTimeout(300)   // 추격
   await shot('shark-bite-chase')
+  // 따라오기: 한참 뒤처진 상어가 목표를 다시 잡는 순간 30m 뒤로 돌아온다
+  await intensity('78')
+  await ev(() => { const s = window.__rowing.session; s.shark.distance = s.chased - 4.5 - 140 })
+  await page.waitForTimeout(900)
+  await followSync(true)
+  // 다시 세운 직후의 거리 (알림을 찍는 몇 초 사이에도 상어는 다가온다)
+  const sharkAfter = await ev(() => { const v = window.__rowing.session.metrics().shark; return { follows: window.__rowing.session.followPace, gap: +v.gap.toFixed(1), state: v.state } })
+  await toastShot('shark-follow', '목표 페이스를 내 페이스에 맞췄어요')
+  console.log('shark follow:', JSON.stringify({ ...sharkAfter, toast: await ev(() => document.getElementById('mode-toast-t').textContent + ' / ' + document.getElementById('mode-toast-s').textContent) }))
   await page.click('#btn-quit'); await page.waitForTimeout(500)
   await shot('shark-summary')
 }
@@ -112,8 +145,25 @@ if (scenes.has('chase')) {
   await ev(() => { const s = window.__rowing.session; s.rival.distance = s.boat.distance - 7.5 })
   await page.waitForTimeout(900)
   await shot('chase-overtake')
+  // 추월 알림: 다음 라이벌의 이름이 한 번만 나오는지 (버티기 알림이 먼저 떠 있을 수 있어 추월 알림을 기다린다)
+  await page.waitForFunction(() => document.getElementById('mode-toast-t').textContent.includes('추월!'), null, { timeout: 20000 })
+  console.log('chase overtake:', JSON.stringify(await ev(() => document.getElementById('mode-toast-t').textContent + ' / ' + document.getElementById('mode-toast-s').textContent)))
   await cycleCamera(); await page.waitForTimeout(600)
   await shot('chase-overtake-quarter')
+  await cycleCamera(); await cycleCamera(); await cycleCamera(); await page.waitForTimeout(400)   // 추격
+  // 따라오기: 200m 앞으로 달아난 라이벌이 목표를 다시 잡는 순간 제 출발 거리 앞으로 돌아온다
+  await ev(() => { const s = window.__rowing.session; s.rival.distance = s.chased + 200 })
+  await page.waitForTimeout(600)
+  await followSync(true)
+  const rivalAfter = await ev(() => { const v = window.__rowing.session.metrics().rival; return { follows: window.__rowing.session.followPace, gap: +v.gap.toFixed(1) } })
+  await toastShot('chase-follow', '목표 페이스를 내 페이스에 맞췄어요')
+  console.log('chase follow:', JSON.stringify({ ...rivalAfter, toast: await ev(() => document.getElementById('mode-toast-t').textContent + ' / ' + document.getElementById('mode-toast-s').textContent) }))
+  // 쉬다 돌아왔을 때: 목표는 그대로고 라이벌만 돌아온다
+  await page.waitForTimeout(2600)
+  await ev(() => { const s = window.__rowing.session; s.rival.distance = s.chased + 200 })
+  await followSync(false)
+  await toastShot('chase-rejoin', '라이벌이 기다려 줬어요')
+  console.log('chase rejoin:', JSON.stringify(await ev(() => document.getElementById('mode-toast-t').textContent + ' / ' + document.getElementById('mode-toast-s').textContent)))
   await page.click('#btn-quit'); await page.waitForTimeout(500)
   await shot('chase-summary')
 }
@@ -163,6 +213,13 @@ if (scenes.has('regatta')) {
   await page.waitForTimeout(1400)
   await shot('regatta-rank-down')
   console.log('regatta late:', JSON.stringify(await ev(() => { const r = window.__rowing.session.metrics().regatta; return { rank: r.rank, best: r.bestRank, target: r.target } })))
+  // 결승선을 지난 뒤(연장): 순위가 굳고 한 줄이 'N위로 골인'으로 바뀐다. 그 뒤로 배들이 지나가도 순위는 그대로다
+  await pack(1, 8)
+  await page.waitForTimeout(1200)
+  await pack(1, 30)
+  await page.waitForTimeout(1400)
+  await shot('regatta-finished')
+  console.log('regatta finished:', JSON.stringify(await ev(() => { const r = window.__rowing.session.metrics().regatta; return { finished: r.finished, rank: r.rank, placing: r.placing, target: r.target, line: document.getElementById('pg-msg-sub').textContent, chip: document.getElementById('mode-chip-v').textContent } })))
   await page.click('#btn-quit'); await page.waitForTimeout(500)
   await shot('regatta-summary')
 }
