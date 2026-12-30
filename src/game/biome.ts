@@ -17,7 +17,10 @@ export interface CrossingSpec {
   one: string
   /** 주격 조사까지 — "백조가 먼저 갔어요" */
   subject: string
-  /** 미니맵에 찍는 점의 색 */
+  /**
+   * 미니맵에 찍는 점의 색. 호박색 계열은 쓰지 않는다 — 강도색(구간 경계·파워 구간 선)과 같은 색의 점 넷은
+   * 강을 가로지르는 점선으로 읽힌다 (README 'HUD 색 규칙', biomeColors.test.ts).
+   */
   dot: string
   /** 통과했을 때 오리 소리를 낼지 — 오리와 닮은 것들만 */
   quack: boolean
@@ -66,7 +69,10 @@ export interface BiomeSpec {
   backdrop?: 'fuji' | 'volcano' | 'namsan'
   /** 숲 랜드마크('trees')에 심는 나무 */
   grove: readonly string[]
-  /** 미니맵 색 — 강둑 사이의 땅, 강(위쪽 → 아래쪽), 둑선 */
+  /**
+   * 미니맵 색 — 강둑 사이의 땅, 강(위쪽 → 아래쪽), 둑선.
+   * 강은 어디서나 땅과 구별돼야 한다 (대비 1.5 이상 — biomeColors.test.ts).
+   */
   mini: { land: string; river: readonly [string, string]; bank: string }
   crossing: CrossingSpec
 }
@@ -113,7 +119,7 @@ export const BIOMES: Record<Biome, BiomeSpec> = {
     treeline: false,
     ridge: 'dunes',
     grove: ['palm', 'palm', 'palm', 'palm', 'palm', 'palm', 'palm'],
-    mini: { land: 'rgba(176,140,84,.8)', river: ['rgba(70,128,132,.6)', 'rgba(120,190,190,.9)'], bank: 'rgba(240,222,180,.5)' },
+    mini: { land: 'rgba(176,140,84,.8)', river: ['rgba(96,176,190,.8)', 'rgba(150,226,230,.95)'], bank: 'rgba(240,222,180,.5)' },
     crossing: { group: '악어 떼', one: '악어', subject: '악어가', dot: '#9fc46a', quack: false },
   },
   antarctic: {
@@ -200,7 +206,7 @@ export const BIOMES: Record<Biome, BiomeSpec> = {
     backdrop: 'fuji',
     grove: ['cherry', 'cherry', 'cherry', 'pine', 'cherry', 'cherry', 'cherry'],
     mini: { land: 'rgba(70,110,64,.75)', river: ['rgba(96,140,156,.55)', 'rgba(150,196,208,.85)'], bank: 'rgba(255,190,214,.65)' },
-    crossing: { group: '원앙 떼', one: '원앙', subject: '원앙이', dot: '#ffb347', quack: true },
+    crossing: { group: '원앙 떼', one: '원앙', subject: '원앙이', dot: '#c8a2ff', quack: true },
   },
   city: {
     weather: ['clear', 'wind', 'rain', 'snow'],
@@ -222,8 +228,8 @@ export const BIOMES: Record<Biome, BiomeSpec> = {
     backdrop: 'namsan',
     grove: ['oak', 'maple', 'poplar', 'oak', 'pine', 'maple', 'poplar'],
     // 둑선은 파워 구간 선(금색)과 겹치지 않게 찬 색으로 둔다
-    mini: { land: 'rgba(22,28,44,.9)', river: ['rgba(30,52,96,.75)', 'rgba(60,96,160,.95)'], bank: 'rgba(150,170,225,.5)' },
-    crossing: { group: '오리배 떼', one: '오리배', subject: '오리배가', dot: '#ffe066', quack: true },
+    mini: { land: 'rgba(22,28,44,.9)', river: ['rgba(40,66,120,.8)', 'rgba(60,96,160,.95)'], bank: 'rgba(150,170,225,.5)' },
+    crossing: { group: '오리배 떼', one: '오리배', subject: '오리배가', dot: '#ffffff', quack: true },
   },
   tropical: {
     weather: ['clear', 'sun', 'wind', 'rain'],
@@ -243,7 +249,7 @@ export const BIOMES: Record<Biome, BiomeSpec> = {
     treeline: false,
     ridge: 'dunes',
     grove: ['palm', 'palm', 'palm', 'palm', 'palm', 'palm', 'palm'],
-    mini: { land: 'rgba(232,218,180,.85)', river: ['rgba(30,150,160,.65)', 'rgba(70,205,200,.95)'], bank: 'rgba(255,255,255,.6)' },
+    mini: { land: 'rgba(232,218,180,.85)', river: ['rgba(20,130,150,.8)', 'rgba(24,170,180,.95)'], bank: 'rgba(255,255,255,.6)' },
     crossing: { group: '돌고래 떼', one: '돌고래', subject: '돌고래가', dot: '#bfe9ff', quack: false },
   },
 }

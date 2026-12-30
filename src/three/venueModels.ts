@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { at, chunk, merge, paint, seeded, type Part } from './biomeModels'
+import { FALL_FOOT_Z, at, chunk, cliffProfile, createCliffRibbonGeometry, merge, paint, seeded, type Part } from './biomeModels'
 
 /**
  * 화산·벚꽃·한강 야경·열대 섬의 나무·소품·랜드마크·원경 모델.
@@ -414,30 +414,40 @@ export function createVolcanoConeGeometry(seed: number, shore: number): GlowMode
   return { body: merge(body), glow: merge(glow) }
 }
 
-/** 용암 폭포 — 현무암 절벽에서 용암 줄기 셋이 흘러내려 발치에 고인다 */
+/** 용암 폭포 — 현무암 절벽에서 용암 줄기 셋이 바위 겉면을 따라 흘러내려 발치에 고인다 */
 export function createLavaFallGeometry(seed: number): GlowModel {
   const random = seeded(seed)
-  const body: Part[] = [], glow: Part[] = []
+  const rocks: Part[] = [], glow: Part[] = []
   for (let i = 0; i < 6; i++) {
     const r = 5 + random() * 3
-    body.push(paint(chunk(r, seed + i * 7), i % 2 ? BASALT : BASALT_DARK, g => {
+    rocks.push(paint(chunk(r, seed + i * 7), i % 2 ? BASALT : BASALT_DARK, g => {
       g.scale(1.25, 1.5 + random() * 0.5, 0.9)
       g.translate(-13 + i * 5.2 + (random() - 0.5) * 2, r * 0.9, 3 + (random() - 0.5) * 2)
     }))
   }
+  const body: Part[] = [...rocks]
+  // 줄기의 발치 가운데 가장 앞과 가장 뒤 — 웅덩이가 셋을 다 받는다
+  let near = Infinity, far = -Infinity
   for (const [x, w] of [[-5.5, 1.6], [0.5, 2.8], [6.2, 1.3]] as const) {
-    glow.push(paint(new THREE.BoxGeometry(w, 12.5, 0.5), LAVA, at(x, 6.2, -1.6)))
-    glow.push(paint(new THREE.BoxGeometry(w * 0.45, 12.5, 0.2), LAVA_HOT, at(x + w * 0.1, 6.2, -1.9)))
-    glow.push(paint(new THREE.IcosahedronGeometry(w * 0.9, 1), LAVA_HOT, g => { g.scale(1.3, 0.3, 1); g.translate(x, 0.4, -2.6) }))
+    const profile = cliffProfile(rocks, x, w)
+    if (!profile) continue
+    const foot = profile[profile.length - 1]!.z
+    near = Math.min(near, foot); far = Math.max(far, foot)
+    glow.push(paint(createCliffRibbonGeometry(profile, x, w), LAVA))
+    glow.push(paint(createCliffRibbonGeometry(profile, x + w * 0.1, w * 0.45, 0.2, 0.15), LAVA_HOT))
+    glow.push(paint(new THREE.IcosahedronGeometry(w * 0.9, 1), LAVA_HOT, g => { g.scale(1.3, 0.3, 1); g.translate(x, 0.4, foot - 0.75) }))
   }
-  glow.push(paint(disc(3, 0.5, 0.2, -3.6, 4.2, 0.85, 18), LAVA_DEEP))
-  glow.push(paint(disc(2, 0.8, 0.23, -3.5, 4.0, 0.6, 18), LAVA))
+  if (near === Infinity) { near = FALL_FOOT_Z; far = FALL_FOOT_Z }
+  // 웅덩이: 가장 앞 줄기에서 강 쪽으로 4.3m, 가장 뒤 줄기 뒤로 0.8m. 속의 밝은 웅덩이는 그 안쪽
+  glow.push(paint(disc(3, 0.5, 0.2, (near - 4.3 + far + 0.8) / 2, 4.2, (far - near + 5.1) / 6, 18), LAVA_DEEP))
+  glow.push(paint(disc(2, 0.8, 0.23, (near + far) / 2 - 1.65, 4.0, (far - near + 2.4) / 4, 18), LAVA))
   // 김
   for (let i = 0; i < 5; i++) {
     body.push(paint(new THREE.IcosahedronGeometry(1.2 + random() * 1.0, 1), '#b9b2ae', g => {
-      g.translate(-9 + i * 4.6 + random() * 2, 1.6 + random() * 2.2, -4.6 - random() * 1.2)
+      g.translate(-9 + i * 4.6 + random() * 2, 1.6 + random() * 2.2, near - 2.75 - random() * 1.2)
     }))
   }
+  for (const part of [...body, ...glow]) part.translate(0, 0, FALL_FOOT_Z - near)
   return { body: merge(body), glow: merge(glow) }
 }
 

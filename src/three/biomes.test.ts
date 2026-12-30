@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 import { COURSES, VENUES, pickVenue, venueById, type Course } from '../game/courses'
 import { BIOMES, biomeSpec, type Biome } from '../game/biome'
-import { createWeatherSchedule, resolveWeatherAppearance, weatherAt, WeatherSystem, WEATHER_KINDS } from './weather'
+import { BRIGHT_KINDS, createWeatherSchedule, resolveWeatherAppearance, weatherAt, WeatherSystem, WEATHER_KINDS } from './weather'
 import { createSceneryLayout, World } from './world'
 
 const base = COURSES[0]!
@@ -174,6 +174,44 @@ describe('장소(기후대)', () => {
     expect(glows).toBeGreaterThan(3)
     expect(night.scene.getObjectByName('scenery:backdrop:namsan')).toBeTruthy()
     night.dispose()
+  })
+
+  it('어느 장소든 밝은 날씨가 열에 여섯을 넘는다 — 밝은 날씨가 맑은 밤 하나뿐인 한강도', () => {
+    for (const [biome, spec] of Object.entries(BIOMES)) {
+      let bright = 0, total = 0
+      for (let index = 0; index < 120; index++) {
+        const sections = Array.from({ length: 10 }, (_, i) => ({ start: i * 180, end: (i + 1) * 180 }))
+        for (const item of createWeatherSchedule(`${biome}-share-${index}`, 1_800, sections, spec.weather)) {
+          expect(spec.weather, biome).toContain(item.kind)
+          total++
+          if (BRIGHT_KINDS.includes(item.kind)) bright++
+        }
+      }
+      expect(bright / total, biome).toBeGreaterThan(0.58)
+      expect(bright / total, biome).toBeLessThan(0.8)
+    }
+  })
+
+  it('하나뿐인 밝은 날씨만 연달아 올 수 있다 — 궂은 날씨는 어디서도 연달아 오지 않는다', () => {
+    for (const [biome, spec] of Object.entries(BIOMES)) {
+      const brightKinds = spec.weather.filter(kind => BRIGHT_KINDS.includes(kind))
+      let repeats = 0
+      for (let seed = 0; seed < 40; seed++) {
+        const sections = Array.from({ length: 14 }, (_, i) => ({ start: i * 120, end: (i + 1) * 120 }))
+        const schedule = createWeatherSchedule(`${biome}-legal-${seed}`, 1_680, sections, spec.weather)
+        schedule.forEach((segment, index) => {
+          const previous = schedule[index - 1]?.kind
+          if (previous === undefined) return
+          expect(new Set([previous, segment.kind]), biome).not.toEqual(new Set(['rain', 'snow']))
+          if (previous !== segment.kind) return
+          repeats++
+          expect(brightKinds, biome).toEqual([segment.kind])
+        })
+      }
+      // 한강(맑은 밤 하나)만 같은 날씨가 이어진다
+      expect(repeats > 0, biome).toBe(brightKinds.length === 1)
+    }
+    expect(Object.entries(BIOMES).filter(([, spec]) => spec.weather.filter(kind => BRIGHT_KINDS.includes(kind)).length === 1).map(([biome]) => biome)).toEqual(['city'])
   })
 
   it('벚꽃잎과 불티는 날씨와 상관없이 늘 날린다 (다른 장소에는 없다)', () => {

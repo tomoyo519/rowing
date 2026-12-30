@@ -78,6 +78,126 @@ export function chunk(radius: number, seed: number, detail = 1) {
   return g
 }
 
+/**
+ * (x, y)를 강 쪽(-Z)에서 들여다봤을 때 처음 만나는 겉면. z와, 그 삼각형의 첫 정점 번호를 돌려준다.
+ * 그 자리에 아무것도 없으면 null. parts는 paint()를 거친(인덱스 없는) 지오메트리여야 한다.
+ */
+export function frontFace(parts: readonly Part[], x: number, y: number): { z: number; part: number; vertex: number } | null {
+  let front: { z: number; part: number; vertex: number } | null = null
+  for (let n = 0; n < parts.length; n++) {
+    const a = (parts[n]!.getAttribute('position') as THREE.BufferAttribute).array as ArrayLike<number>
+    for (let i = 0; i + 8 < a.length; i += 9) {
+      const ax = a[i]!, ay = a[i + 1]!, bx = a[i + 3]!, by = a[i + 4]!, cx = a[i + 6]!, cy = a[i + 7]!
+      const d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+      if (Math.abs(d) < 1e-9) continue
+      const u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d
+      const v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d
+      if (u < 0 || v < 0 || u + v > 1) continue
+      const z = u * a[i + 2]! + v * a[i + 5]! + (1 - u - v) * a[i + 8]!
+      if (!front || z < front.z) front = { z, part: n, vertex: i / 3 }
+    }
+  }
+  return front
+}
+
+/** 절벽을 타고 내려오는 줄기의 옆모습: 위에서 아래로 내려가며 높이마다 줄기 앞면이 놓일 z */
+export type CliffProfile = { y: number; z: number }[]
+
+const CLIFF_STEP = 0.6
+const CLIFF_MAX_TOP = 30
+/** 폭포·용암 폭포의 줄기 발치가 놓이는 선 (모델 로컬 z). 절벽이 얼마나 튀어나오든 물가까지의 거리가 같다 */
+export const FALL_FOOT_Z = -3.5
+
+/** 다각형(x,y,z 나열)에서 axis 좌표가 bound의 sign 쪽인 부분만 남긴다 (서덜랜드–호지먼) */
+function clipPolygon(polygon: number[], axis: 0 | 1, bound: number, sign: 1 | -1): number[] {
+  const out: number[] = []
+  const count = polygon.length / 3
+  for (let i = 0; i < count; i++) {
+    const a = i * 3, b = ((i + 1) % count) * 3
+    const da = (polygon[a + axis]! - bound) * sign, db = (polygon[b + axis]! - bound) * sign
+    if (da >= 0) out.push(polygon[a]!, polygon[a + 1]!, polygon[a + 2]!)
+    if ((da >= 0) !== (db >= 0)) {
+      const t = da / (da - db)
+      for (let k = 0; k < 3; k++) out.push(polygon[a + k]! + (polygon[b + k]! - polygon[a + k]!) * t)
+    }
+  }
+  return out
+}
+
+/** left≤x≤right, low≤y≤high 상자 안에 든 겉면 가운데 강 쪽(-Z)으로 가장 튀어나온 곳의 z. 아무것도 없으면 Infinity */
+function bandFront(parts: readonly Part[], left: number, right: number, low: number, high: number): number {
+  let front = Infinity
+  for (const part of parts) {
+    const a = (part.getAttribute('position') as THREE.BufferAttribute).array as ArrayLike<number>
+    for (let i = 0; i + 8 < a.length; i += 9) {
+      if (Math.max(a[i]!, a[i + 3]!, a[i + 6]!) < left || Math.min(a[i]!, a[i + 3]!, a[i + 6]!) > right) continue
+      if (Math.max(a[i + 1]!, a[i + 4]!, a[i + 7]!) < low || Math.min(a[i + 1]!, a[i + 4]!, a[i + 7]!) > high) continue
+      if (Math.min(a[i + 2]!, a[i + 5]!, a[i + 8]!) >= front) continue
+      let polygon = [a[i]!, a[i + 1]!, a[i + 2]!, a[i + 3]!, a[i + 4]!, a[i + 5]!, a[i + 6]!, a[i + 7]!, a[i + 8]!]
+      polygon = clipPolygon(polygon, 0, left, 1)
+      polygon = clipPolygon(polygon, 0, right, -1)
+      polygon = clipPolygon(polygon, 1, low, 1)
+      polygon = clipPolygon(polygon, 1, high, -1)
+      for (let k = 2; k < polygon.length; k += 3) if (polygon[k]! < front) front = polygon[k]!
+    }
+  }
+  return front
+}
+
+/**
+ * 절벽(rocks)을 타고 내려오는 줄기(폭포 물줄기·용암 줄기)의 옆모습.
+ * 줄기 폭 안의 바위 겉면보다 늘 lift만큼 앞에 있다 — 겉면이 앞으로 나오면 따라 나오고,
+ * 안으로 꺼지면(오버행) 그대로 곧게 떨어진다. 평평한 판을 세워 두면 불규칙한 바위 덩어리에 묻힌다.
+ * 줄기는 폭 전체가 바위에 닿는 가장 높은 자리에서 시작해(모서리가 허공에 뜨지 않게) 땅(y=0)에서 끝난다.
+ * 그런 자리가 없으면 null.
+ */
+export function cliffProfile(rocks: readonly Part[], x: number, width: number, lift = 0.15): CliffProfile | null {
+  const left = x - width / 2, right = x + width / 2
+  let top = 0
+  for (let row = Math.round(CLIFF_MAX_TOP / CLIFF_STEP); row >= 1 && !top; row--) {
+    if ([left, x, right].every(column => frontFace(rocks, column, row * CLIFF_STEP))) top = row
+  }
+  if (!top) return null
+  const profile: CliffProfile = []
+  let z = Infinity
+  for (let row = top; row >= 0; row--) {
+    // 이 줄에서 바로 아랫줄까지의 바위보다 앞에 둔다 — 줄과 줄 사이에서도 바위가 줄기를 뚫고 나오지 않는다
+    z = Math.min(z, bandFront(rocks, left, right, Math.max(0, row - 1) * CLIFF_STEP, row * CLIFF_STEP) - lift)
+    profile.push({ y: row * CLIFF_STEP, z })
+  }
+  return profile
+}
+
+/**
+ * 옆모습(profile)을 따라 내려오는 폭 width, 두께 depth의 띠. forward만큼 강 쪽으로 더 내민다
+ * (줄기 가운데의 밝은 속줄기를 겉줄기 앞에 겹칠 때). 앞면·옆면·윗면만 만든다 — 뒷면은 바위 쪽이라 보이지 않는다.
+ */
+export function createCliffRibbonGeometry(profile: CliffProfile, x: number, width: number, depth = 0.5, forward = 0): Part {
+  const positions: number[] = []
+  const face = (a: readonly number[], b: readonly number[], c: readonly number[], d: readonly number[], nx: number, ny: number, nz: number) => {
+    // 바깥을 보는 쪽으로 감는다
+    const ux = b[0]! - a[0]!, uy = b[1]! - a[1]!, uz = b[2]! - a[2]!
+    const vx = c[0]! - a[0]!, vy = c[1]! - a[1]!, vz = c[2]! - a[2]!
+    const outward = (uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * ny + (ux * vy - uy * vx) * nz >= 0
+    const quad = outward ? [a, b, c, a, c, d] : [a, c, b, a, d, c]
+    for (const point of quad) positions.push(point[0]!, point[1]!, point[2]!)
+  }
+  const left = x - width / 2, right = x + width / 2
+  for (let i = 0; i + 1 < profile.length; i++) {
+    const high = profile[i]!, low = profile[i + 1]!
+    const hz = high.z - forward, lz = low.z - forward
+    face([left, high.y, hz], [right, high.y, hz], [right, low.y, lz], [left, low.y, lz], 0, 0, -1)
+    face([left, high.y, hz], [left, high.y, hz + depth], [left, low.y, lz + depth], [left, low.y, lz], -1, 0, 0)
+    face([right, high.y, hz], [right, high.y, hz + depth], [right, low.y, lz + depth], [right, low.y, lz], 1, 0, 0)
+  }
+  const top = profile[0]!
+  face([left, top.y, top.z - forward], [right, top.y, top.z - forward], [right, top.y, top.z - forward + depth], [left, top.y, top.z - forward + depth], 0, 1, 0)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3))
+  g.computeVertexNormals()
+  return g
+}
+
 const SAND_STONE = '#d6b780'
 const SAND_STONE_DARK = '#b8955e'
 const ICE = '#eaf5fb'
@@ -429,25 +549,33 @@ export function createVillageGeometry() {
 /** 폭포 — 이끼 낀 절벽에서 물줄기 셋이 떨어지고 발치에 물보라가 인다 */
 export function createWaterfallGeometry(seed: number) {
   const random = seeded(seed)
-  const parts: Part[] = []
+  const rocks: Part[] = []
   for (let i = 0; i < 6; i++) {
     const r = 5 + random() * 3
-    parts.push(paint(chunk(r, seed + i * 7), i % 2 ? '#5d6a58' : '#4c5a4a', g => {
+    rocks.push(paint(chunk(r, seed + i * 7), i % 2 ? '#5d6a58' : '#4c5a4a', g => {
       g.scale(1.25, 1.5 + random() * 0.5, 0.9)
       g.translate(-13 + i * 5.2 + (random() - 0.5) * 2, r * 0.9, 3 + (random() - 0.5) * 2)
     }))
   }
+  const parts: Part[] = [...rocks]
   // 절벽 위의 수풀
   for (let i = 0; i < 7; i++) {
     parts.push(paint(new THREE.IcosahedronGeometry(2.2 + random() * 1.4, 1), i % 2 ? '#2f7a34' : '#1f6030', g => {
       g.scale(1.3, 0.8, 1.1); g.translate(-13 + i * 4.4, 13.5 + random() * 2.5, 3.5 + random() * 2)
     }))
   }
+  // 물줄기 셋 — 바위 겉면을 따라 내려와 발치에서 물보라가 인다
+  let near = Infinity
   for (const [x, w] of [[-5.5, 2.2], [0.5, 3.6], [6.2, 1.8]] as const) {
-    parts.push(paint(new THREE.BoxGeometry(w, 12.5, 0.5), '#e8f6fb', at(x, 6.2, -1.6)))
-    parts.push(paint(new THREE.BoxGeometry(w * 0.5, 12.5, 0.2), '#bfe4f2', at(x + w * 0.1, 6.2, -1.9)))
-    parts.push(paint(new THREE.IcosahedronGeometry(w * 0.8, 1), '#f4fbfd', g => { g.scale(1.2, 0.45, 1); g.translate(x, 0.5, -2.4) }))
+    const profile = cliffProfile(rocks, x, w)
+    if (!profile) continue
+    const foot = profile[profile.length - 1]!.z
+    near = Math.min(near, foot)
+    parts.push(paint(createCliffRibbonGeometry(profile, x, w), '#e8f6fb'))
+    parts.push(paint(createCliffRibbonGeometry(profile, x + w * 0.1, w * 0.5, 0.2, 0.15), '#bfe4f2'))
+    parts.push(paint(new THREE.IcosahedronGeometry(w * 0.8, 1), '#f4fbfd', g => { g.scale(1.2, 0.45, 1); g.translate(x, 0.5, foot - 0.55) }))
   }
+  if (near !== Infinity) for (const part of parts) part.translate(0, 0, FALL_FOOT_Z - near)
   return merge(parts)
 }
 

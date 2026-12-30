@@ -3006,8 +3006,10 @@ export class World {
     this.applyWeather(weather)
     const wind = weather.windStrength
 
+    // 바람에 밀리는 것은 '시각 × 세기'가 아니라 바람이 민 양으로 움직인다 (WeatherSystem.windTravel)
+    const windTravel = this.weather.windTravel
     // 풍차 날개는 바람 세기에 따라 빨라진다
-    const spin = animationTimeSec * (0.35 + wind * 0.9)
+    const spin = animationTimeSec * 0.35 + windTravel * 0.9
     // 대관람차처럼 제 빠르기가 있는 것은 바람과 상관없이 돈다
     for (const s of this.spinners) {
       const own = s.userData.spin as number | undefined
@@ -3125,7 +3127,7 @@ export class World {
     this.clouds.forEach((node, index) => {
       node.obj.position.x = wrappedLoopX(
         node.baseX,
-        distance * 0.12 - animationTimeSec * (0.5 + wind * 2.1),
+        distance * 0.12 - animationTimeSec * 0.5 - windTravel * 2.1,
         node.span,
         -145,
       )
@@ -3215,7 +3217,7 @@ export class World {
       const position = cloth.geometry.getAttribute('position') as THREE.BufferAttribute
       for (let i = 0; i < position.count; i++) {
         const x = position.getX(i)
-        position.setZ(i, Math.sin(x * 2.2 - animationTimeSec * (4 + wind * 5)) * (0.06 + wind * 0.22) * x)
+        position.setZ(i, Math.sin(x * 2.2 - animationTimeSec * 4 - windTravel * 5) * (0.06 + wind * 0.22) * x)
       }
       position.needsUpdate = true
     }
@@ -3233,7 +3235,14 @@ export class World {
     // 원경 언덕과 숲 띠
     for (const node of this.farNodes) {
       const along = wrappedLoopX(node.baseX, distance, node.span, -node.span * 0.4)
-      this.placeOnPath(node.obj, distance + along, node.baseZ, node.baseYaw)
+      if (node.obj.name === 'scenery:hills') {
+        // 능선은 강의 접선이 아니라 골짜기 축(+X)에 나란히 선다. 420m짜리 곧은 구간을 접선 방향으로 놓으면
+        // 굽은 곳에서 끝이 강을 가로질러 보트를 덮는다. 강은 축에서 21m 안에서만 굽이친다.
+        node.obj.position.set(distance + along, 0, node.baseZ)
+        node.obj.rotation.y = node.baseYaw
+      } else {
+        this.placeOnPath(node.obj, distance + along, node.baseZ, node.baseYaw)
+      }
       node.obj.position.y = node.baseY
     }
 

@@ -112,7 +112,7 @@ function isBright(kind: WeatherKind) {
   return BRIGHT_KINDS.includes(kind)
 }
 
-/** 같은 날씨가 연달아 오지 않고, 비와 눈은 붙어 있지 않게 다음 날씨를 고른다. */
+/** 같은 날씨가 연달아 오지 않고(하나뿐인 밝은 날씨는 예외), 비와 눈은 붙어 있지 않게 다음 날씨를 고른다. */
 function pickKind(
   random: () => number, previous: WeatherKind | undefined, preferBright: boolean,
   allowed?: readonly WeatherKind[],
@@ -120,7 +120,12 @@ function pickKind(
   const weights: WeatherWeights = { ...KIND_WEIGHTS }
   // 장소에 없는 날씨는 뽑지 않는다 (사막의 눈, 남극의 단풍)
   if (allowed) for (const kind of WEATHER_KINDS) if (!allowed.includes(kind)) weights[kind] = 0
-  if (previous) weights[previous] = 0
+  // 밝은 날씨가 하나뿐인 장소(밤의 한강 — 가을 하늘도 황금빛 오후도 없다)는 그 하나가 밝은 날의 몫을 다 갖고
+  // 연달아 올 수도 있다. 아니면 '같은 날씨는 연달아 오지 않는다' 때문에 궂은 날이 절반을 넘는다.
+  const bright = BRIGHT_KINDS.filter(kind => weights[kind] > 0)
+  const onlyBright = allowed && bright.length === 1 ? bright[0]! : undefined
+  if (onlyBright) weights[onlyBright] = BRIGHT_KINDS.reduce((sum, kind) => sum + KIND_WEIGHTS[kind], 0)
+  if (previous && previous !== onlyBright) weights[previous] = 0
   if (previous === 'rain') weights.snow = 0
   if (previous === 'snow') weights.rain = 0
   if (preferBright) {
@@ -502,6 +507,8 @@ export class WeatherSystem {
   private fall: THREE.Points | null = null
   private fallSpeed = 0
   private night: boolean
+  private windTravelSec = 0
+  private lastAnimationTimeSec: number | null = null
 
   private rainMaterial = new THREE.LineBasicMaterial({
     color: '#a8d8ee', transparent: true, opacity: 0, depthWrite: false, depthTest: true,
@@ -567,6 +574,7 @@ export class WeatherSystem {
       new THREE.BufferAttribute(this.rainPositions, 3).setUsage(THREE.DynamicDrawUsage),
     )
     this.rain = new THREE.LineSegments(rainGeometry, this.rainMaterial)
+    this.rain.name = 'weather-rain'
     this.rain.frustumCulled = false
 
     const snowGeometry = new THREE.BufferGeometry()
@@ -575,6 +583,7 @@ export class WeatherSystem {
       new THREE.BufferAttribute(this.snowPositions, 3).setUsage(THREE.DynamicDrawUsage),
     )
     this.snow = new THREE.Points(snowGeometry, this.snowMaterial)
+    this.snow.name = 'weather-snow'
     this.snow.frustumCulled = false
 
     const windGeometry = new THREE.BufferGeometry()
@@ -626,8 +635,20 @@ export class WeatherSystem {
     this.update(0, 0)
   }
 
+  /**
+   * 바람이 지금까지 민 양: ∫ 바람 세기 dt (초). 바람에 밀리는 것(비·눈·꽃잎·구름·풍차·깃발)은
+   * '시각 × 지금 세기'가 아니라 이 값으로 움직인다. 시각에 세기를 곱하면 세기가 바뀌는 십여 초 동안
+   * 그 곱이 통째로 변해, 레이스가 오래될수록 더 빠르게(10분째에 수십 m/s) 휙 쓸려 간다.
+   */
+  get windTravel() { return this.windTravelSec }
+
   update(animationTimeSec: number, elapsedSec: number) {
     weatherAt(this.schedule, elapsedSec, this.state)
+    // 시계가 뒤로 가면(새 레이스) 그 프레임은 더하지 않는다
+    if (this.lastAnimationTimeSec !== null && animationTimeSec > this.lastAnimationTimeSec) {
+      this.windTravelSec += (animationTimeSec - this.lastAnimationTimeSec) * this.state.windStrength
+    }
+    this.lastAnimationTimeSec = animationTimeSec
     const b = this.state.base
     const rainOpacity = b.rain * 0.18
     const snowOpacity = b.snow * 0.46
@@ -659,7 +680,7 @@ export class WeatherSystem {
 
   /** 꽃잎·불티: 눈처럼 흔들리며 떨어지거나(speed > 0) 떠오른다(speed < 0). 바람이 세면 옆으로 더 밀린다 */
   private updateFall(timeSec: number) {
-    const wind = this.state.windStrength
+    const drift = timeSec * 0.25 + this.windTravelSec * 0.9
     for (let i = 0; i < FALL_COUNT; i++) {
       const seed = i * 4
       const depth = 6 + this.fallSeeds[seed + 2]! * 40
@@ -669,7 +690,7 @@ export class WeatherSystem {
       const x = wrap(
         this.fallSeeds[seed]! * xRange
           + Math.sin(timeSec * 1.1 + phase) * (0.35 + depth * 0.016)
-          + timeSec * (0.25 + wind * 0.9),
+          + drift,
         -xRange, xRange * 2,
       )
       const y = wrap(
@@ -693,7 +714,7 @@ export class WeatherSystem {
       const xRange = depth * 0.48
       const ySpan = depth * 0.52
       const x = wrap(
-        this.rainSeeds[seed]! * xRange + timeSec * wind * 1.8,
+        this.rainSeeds[seed]! * xRange + this.windTravelSec * 1.8,
         -xRange, xRange * 2,
       )
       const y = wrap(
@@ -713,7 +734,6 @@ export class WeatherSystem {
   }
 
   private updateSnow(timeSec: number) {
-    const wind = this.state.windStrength
     for (let i = 0; i < SNOW_COUNT; i++) {
       const seed = i * 4
       const depth = 7 + this.snowSeeds[seed + 2]! * 44
@@ -723,7 +743,7 @@ export class WeatherSystem {
       const x = wrap(
         this.snowSeeds[seed]! * xRange
           + Math.sin(timeSec * 0.9 + phase) * (0.2 + depth * 0.012)
-          + timeSec * wind * 0.24,
+          + this.windTravelSec * 0.24,
         -xRange, xRange * 2,
       )
       const y = wrap(
